@@ -1,0 +1,40 @@
+{
+  "name": "backups_allocation",
+  "request": {
+    "headers": {
+      "Authorization": "Bearer hst_tok_0000000000000003.fixture-secret-0003",
+      "Home-Services-Contract": "1"
+    },
+    "method": "GET",
+    "path": "/api/v1/backups/allocation"
+  },
+  "response": {
+    "body": {
+      "keep_latest_per_source": 1,
+      "limit_bytes": 2000000000000,
+      "measured_at": "2026-10-20T08:21:31Z",
+      "policy": "delete_oldest",
+      "repositories": [
+        {
+          "id": "companion",
+          "used_bytes": null
+        },
+        {
+          "id": "primary",
+          "used_bytes": 5861
+        },
+        {
+          "id": "device_backups",
+          "used_bytes": 0
+        }
+      ],
+      "used_bytes": 5861
+    },
+    "body_kind": "json",
+    "headers": {
+      "content-type": "application/json",
+      "home-services-contract": "1.9"
+    },
+    "status": 200
+  }
+}

@@ -122,6 +122,9 @@ class CameraConfig:
     motion_max_fraction: float = 0.6
     analysis_fps: float = 2
     motion_warmup_seconds: float = 10
+    # A picture that stays dark this long is reported. Longer than the longest
+    # winter night, so an unlit room does not raise an alert.
+    image_dark_alert_hours: float = 18
 
 
 @dataclass(frozen=True)
@@ -131,6 +134,11 @@ class NotificationConfig:
     ntfy_url_env_var: str = ""
     # Backoff doubles from 15 s to an hourly cap, so 20 attempts span about 13 hours of outage.
     max_attempts: int = 20
+    # Minutes of silence before ntfy delivers "no signal from the Pi"; 0 turns it off (see heartbeat.py).
+    heartbeat_minutes: int = 0
+    # systemd units that must be active, and health URLs that must answer.
+    watch_units: tuple[str, ...] = ()
+    watch_urls: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -295,6 +303,7 @@ def load_config(path: str | os.PathLike) -> Config:
         motion_max_fraction=float(c.get("motion_max_fraction", 0.6)),
         analysis_fps=float(c.get("analysis_fps", 2)),
         motion_warmup_seconds=float(c.get("motion_warmup_seconds", 10)),
+        image_dark_alert_hours=float(c.get("image_dark_alert_hours", 18)),
     )
     if cameras.engine not in ("none", "hls-recorder"):
         raise ConfigError(f"cameras.engine {cameras.engine!r} is not supported; use 'none' or 'hls-recorder' (see docs/CAMERA_GATE.md)")
@@ -309,7 +318,13 @@ def load_config(path: str | os.PathLike) -> Config:
         ntfy_url_file=str(_resolve(base, n["ntfy_url_file"])) if n.get("ntfy_url_file") else "",
         ntfy_url_env_var=n.get("ntfy_url_env_var", ""),
         max_attempts=int(n.get("max_attempts", 20)),
+        heartbeat_minutes=int(n.get("heartbeat_minutes", 0)),
+        watch_units=tuple(n.get("watch_units", ())),
+        watch_urls=tuple(n.get("watch_urls", ())),
     )
+    # ntfy.sh accepts 250 messages a day and each beat (a third of this) is one; its longest delay is 3 days.
+    if notifications.heartbeat_minutes and not 30 <= notifications.heartbeat_minutes <= 3 * 24 * 60:
+        raise ConfigError("notifications.heartbeat_minutes must be 0 (off) or 30 to 4320")
 
     lc = raw.get("legacy_contract", {})
     legacy = LegacyContractConfig(

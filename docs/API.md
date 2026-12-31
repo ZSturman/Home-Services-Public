@@ -5,7 +5,7 @@ Clients own their models and adapters; nothing here requires this source
 checkout. The machine-readable sources are committed with the server:
 
 - [`contracts/v1/openapi.json`](../contracts/v1/openapi.json): the OpenAPI document generated from the running app.
-- [`contracts/v1/examples/`](../contracts/v1/examples/): 107 recorded request/response pairs from
+- [`contracts/v1/examples/`](../contracts/v1/examples/): 115 recorded request/response pairs from
   the real gateway against isolated fixtures. These include error cases, volume
   loss, idempotent replays, and media-session expiry.
 
@@ -13,7 +13,7 @@ Each example file has `name`, optional `note`, `request` (`method`, `path`,
 `headers`, `query`, `body` or `body_bytes`), and `response` (`status`,
 selected `headers`, `body`, `body_kind`). The fixtures use deterministic IDs
 (`job_0000000000000001`), a fixed clock (2026-10-20T08:00:00Z), the
-placeholder host `https://host.example.net:8443`, and fixture credentials
+placeholder host `https://home.example.ts.net:8443`, and fixture credentials
 (`hst_tok_….fixture-secret-0001`). No real hostnames or tokens appear in them.
 Restic snapshot IDs, capacity bytes, and file times are real values from the
 fixture run, so they change between regenerations.
@@ -33,10 +33,11 @@ matches any shape.
   without the needed scope returns `403 forbidden` with
   `details.required_scope`.
 - Send `Home-Services-Contract: 1`. Every response carries
-  `Home-Services-Contract: 1.6` (1.1 added move, single-entry lookup,
+  `Home-Services-Contract: 1.9` (1.1 added move, single-entry lookup,
   protection, the camera recorder routes, and the Home Platform backup
-  routes; 1.2 added external backup sources and camera snapshots; 1.3 added the private article review relay; 1.4 added the opportunity review relay; 1.5 added the Chew Sense mailbox; 1.6 adds QR/paste pairing and app connection settings; nothing
-  earlier changed). Minor versions only add; use
+  routes; 1.2 added external backup sources and camera snapshots; 1.3 added the private article review relay; 1.4 added the opportunity review relay; 1.5 added the Chew Sense mailbox; 1.6 added QR/paste pairing and app connection settings; 1.7 adds storage usage by
+  area, owner-set Files/Backups allocations and owner-approved removal of retired
+  or empty backup series; 1.8 adds camera image health; 1.9 adds its `covered` state; nothing earlier changed). Minor versions only add; use
   `bootstrap.contract.version` to decide whether to call a 1.1 route. Any other major version returns
   `400 contract_version_unsupported` with `details.supported_majors`.
 - Errors always look like this:
@@ -48,7 +49,7 @@ matches any shape.
 
 | Scope preset (`home-services tokens create --preset`) | Scopes |
 | --- | --- |
-| `files-backups` | storage:read, storage:write, transfers:write, jobs:read, jobs:write, backups:read, backups:restore |
+| `files-backups` | storage:read, storage:write, storage:allocate (1.7), transfers:write, jobs:read, jobs:write, backups:read, backups:restore, backups:manage (1.7) |
 | `files-backups-companion` | backups:report, backups:read, jobs:read |
 | `camera-monitor` | cameras:read, cameras:control, media:read, jobs:read |
 | `home-platform-legacy` | legacy:storage-contract |
@@ -157,7 +158,6 @@ snapshot records include an additive `repository` label (`primary` or `companion
 and repository status includes `recovery_repositories`. Protection groups include
 actual companion snapshots. Primary writer receipts/retention remain isolated from
 the recovery reader, and external run reports retain their reported evidence.
-See mobile recovery for setup and credential boundaries.
 
 ```
 GET  /api/v1/backups/repository                   present | missing | unavailable; writer lease; integrity/retention are "not_owned"
@@ -182,7 +182,31 @@ no overdue/empty alerts or legacy-status warnings.
 A restore always writes into a fresh `files/Restores/<job id>/` directory
 and never overwrites anything. restic keeps the snapshot's absolute paths
 under that directory (example 35, `result.destination`). Home Services never
-initializes, forgets, or prunes the repository.
+initializes a repository or applies a retention policy. Since 1.7 its only
+repository write is an owner-approved removal of a retired or empty series
+(below).
+
+### Backup series review and removal (1.7)
+
+```
+GET  /api/v1/backups/series                          every (repository, host, paths, tags) series: snapshot_count, oldest_at,
+                                                     newest_at, newest_contents, retired, removal {state, reason, writer}, pending_removal
+POST /api/v1/backups/series/{id}/removal   backups:manage, Idempotency-Key required   {"confirm_snapshot_count": N}
+GET  /api/v1/backups/removal-requests?repository=companion   backups:read   approved requests waiting for their writer
+POST /api/v1/backups/removal-requests/{id}/result    backups:report   {"state":"succeeded"|"failed","removed":[ids],"error":null}
+```
+
+- Only series nothing writes are removable: retired by the operator
+  (`[[backup.retired_series]]`) or whose newest snapshot is empty. Anything a
+  registered source writes is `409 series_not_removable` (example 115); active
+  history is thinned by the Backups allocation instead.
+- `confirm_snapshot_count` must equal the current count (`409 series_changed`).
+- Primary repository: a `backup.remove_series` job in the backup worker
+  re-checks eligibility, takes the repository writer lease (`blocked` while
+  another writer holds it), forgets exactly the approved IDs, prunes, and queues
+  a usage measurement. Companion repository: the request waits for the Files &
+  Backups Mac companion, which removes the snapshots after its next backup and
+  reports the IDs; IDs outside the request are `409 snapshot_mismatch`.
 
 ### Files & Backups Mac companion (outbound only)
 
@@ -217,9 +241,41 @@ GET  /api/v1/backups/runs/{run}
   `protection.contents`, and protection reports
   `evidence: "companion_report", verified: false`. These sources raise
   overdue/failed alerts but never appear in `/backups/protection`.
+- Since 1.7 the companion reads `GET /api/v1/backups/allocation` after each
+  successful run. With a Backups limit set it removes its own oldest snapshots
+  (never the newest of a series) until its repository fits its share, and it
+  carries out approved removal requests for its repository.
 - A run whose lease lapses becomes `interrupted`. Any later report for it
   returns `409 run_not_active` (example 42) and can never replace a newer
   success. Restic's own locks still apply.
+
+## Storage usage and allocations (1.7)
+
+```
+GET /api/v1/storage/usage            storage:read      volume total/free, measured_at, categories by area and owner, allocations
+GET /api/v1/storage/allocations      storage:read
+PUT /api/v1/storage/allocations      storage:allocate  {"files_limit_bytes": int|null, "backups_limit_bytes": int|null}
+GET /api/v1/backups/allocation       backups:read      Backups limit, total use, per-repository use (for snapshot writers)
+```
+
+- Categories: `files`, `backups` (parts: companion repository, primary
+  repository, `Device Backups/` phone copies), `trash`, `upload_staging`,
+  `recordings` (owner `camera-monitor`, its quota), `legacy_media`, and `other`
+  (disk data Home Services does not manage). Sizes come from the storage
+  worker's `storage.usage` job (every 6 h; `home-services storage measure` on
+  demand) plus running adjustments for publishes, Trash, restores and moves.
+  `used_bytes` is `null` until the first measurement (example 108).
+- `files`: uploads that would exceed it return `507 allocation_exceeded` with
+  `details.allocation` (example 111); nothing is reserved. Trash does not count.
+- `backups`: every backup on the volume, including phone/tablet copies under
+  `files/Device Backups/`. Uploads there are refused the same way when it is
+  full; phone copies are never thinned. Snapshot writers keep their repository
+  inside their share by removing their own oldest snapshots, always keeping the
+  newest of each series.
+- Limits are optional (`null`). Together they may not exceed
+  `allocatable_bytes` (disk minus reserve, camera quota, Trash, staging,
+  archived media and unmanaged data): `409 allocation_exceeds_available`.
+- Owner CLI: `home-services storage usage|measure|allocations [--files-gb N|none] [--backups-gb N|none]`.
 
 ## Cameras and media
 
@@ -244,7 +300,7 @@ GET  {session url}[/{name}]                                        no Authorizat
 ```
 
 A camera: `id`, `name`, `kind`, `engine`, `armed`, `status`
-(`state`: `recording` | `stale` | `offline` | `recorder_unavailable` |
+(`state`: `recording` | `image_unavailable` | `stale` | `offline` | `recorder_unavailable` |
 `storage_unavailable` | `not_managed`, plus `reason`, `observed_at`,
 `last_video_at`, `recording`, `armed`), and `capabilities.<name>` =
 `{state: "available"|"unavailable", reason?, message?}` for `live_view`
@@ -253,6 +309,19 @@ A camera: `id`, `name`, `kind`, `engine`, `armed`, `status`
 (`granularity: "recording"`), `notifications` (`transport: "ntfy"`), and
 `arming` (`effect`). A healthy-but-not-recording state, if ever added, will
 be `idle`.
+
+Since 1.8 a recording camera also reports `status.image`: `{state, usable,
+message, since, last_usable_at, checked_at}`. `image.state` is `ok`, `dark`
+(normal at night), `blank` (uniformly black for 30 minutes: closed privacy
+shutter, covered lens or failed sensor), `covered` (since 1.9: lit but without
+any detail for 10 minutes, something is right in front of the lens), `frozen` (a lit picture unchanged for
+5 minutes), `dark_too_long` (no visible picture for `image_dark_alert_hours`,
+default 18) or `unknown` (not checked in the last minute); `usable` is true,
+false or null accordingly. For `blank`, `covered`, `frozen` and `dark_too_long`,
+`status.state` becomes `image_unavailable` and `reason` says what to check.
+`status.recording` stays true and live view, playback and snapshots stay
+available, so the picture can be checked after a repair. Clients that don't
+know the state should show `reason` and must not treat the camera as healthy.
 
 Recordings are listed newest first: `motion` (`evt_…`, one per motion event,
 padded by 5 s) and `continuous` (`hr_YYYYMMDDHH`, one per UTC hour), each
@@ -309,8 +378,8 @@ predecessor on the Pi. `mode` is `production` or
 
 ## Article review sync (1.3)
 
-`POST /api/v1/articles/review` provides scoped cached article reads and a durable, idempotent, revision-bound review queue. The Mac remains the canonical writer; no publisher/generation runs on the gateway. See ARTICLE_SYNC.md for action schemas, token presets, quotas, identity/replay semantics and recovery. Generated examples 78–87 exercise this boundary.
+`POST /api/v1/articles/review` provides scoped cached article reads and a durable, idempotent, revision-bound review queue. The Mac remains the canonical writer; no publisher/generation runs on the gateway. The schemas are in the OpenAPI file. Generated examples 78–87 exercise this boundary.
 
 ## Opportunity review relay (1.4)
 
-`POST /api/v1/opportunities/relay` holds read-only copies the Opportunity Discovery Mac companion publishes and a durable, idempotent queue of revision-bound iPhone requests, which may be chained with `after`. The Mac applies them through its own routes and returns receipts. Sending, dispatch and test-receipt routes cannot be queued. See OPPORTUNITY_RELAY.md. Generated examples 88–97 exercise this boundary.
+`POST /api/v1/opportunities/relay` holds read-only copies the Opportunity Discovery Mac companion publishes and a durable, idempotent queue of revision-bound iPhone requests, which may be chained with `after`. The Mac applies them through its own routes and returns receipts. Sending, dispatch and test-receipt routes cannot be queued. Generated examples 88–97 exercise this boundary.

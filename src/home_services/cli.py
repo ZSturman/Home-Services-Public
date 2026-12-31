@@ -69,19 +69,34 @@ def cmd_serve(args) -> int:
     return EXIT_REBIND if rebind.is_set() else 0
 
 
+def _single(s, role: str) -> int | None:
+    from .single import AlreadyRunning, hold
+    try:
+        return hold(s.config.data_dir, role)
+    except AlreadyRunning as exc:
+        print(exc, file=sys.stderr)
+        return None
+
+
 def cmd_worker(args) -> int:
     from .worker import Stop, run_worker
+    s = _services(args)
+    if _single(s, f"worker-{args.queue}") is None:  # the descriptor stays open until the process ends
+        return 1
     if args.queue == "camera":
         from .cameras.recorder import run_cameras
-        run_cameras(_services(args), Stop())
+        run_cameras(s, Stop())
         return 0
-    run_worker(_services(args), args.queue)
+    run_worker(s, args.queue)
     return 0
 
 
 def cmd_notifier(args) -> int:
     from .worker import run_notifier
-    run_notifier(_services(args))
+    s = _services(args)
+    if _single(s, "notifier") is None:
+        return 1
+    run_notifier(s)
     return 0
 
 
@@ -101,6 +116,12 @@ def cmd_tokens(args) -> int:
         _print(info)
     elif args.action == "list":
         _print(s.tokens.list())
+    elif args.action == "renew":
+        try:
+            _print(s.tokens.renew(args.token_id, args.ttl_days))
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
     elif args.action == "revoke":
         _print(s.tokens.revoke(args.token_id))
     return 0
@@ -159,6 +180,35 @@ def cmd_volumes(args) -> int:
     for _role, path in planned:
         path.mkdir(parents=True, exist_ok=True)
     return 0
+
+
+# --- storage usage and allocations (1.7) -------------------------------------
+
+def _gigabytes(value: str | None) -> int | None:
+    if value is None or value.lower() == "none":
+        return None
+    return int(float(value) * 1_000_000_000)
+
+
+def cmd_storage(args) -> int:
+    s = _services(args)
+    try:
+        if args.action == "measure":
+            sample = s.usage.measure()
+            _print(sample)
+        elif args.action == "usage":
+            _print(s.usage.report())
+        elif args.action == "allocations":
+            if args.files_gb is None and args.backups_gb is None:
+                _print(s.usage.allocations_view())
+            else:
+                current = s.usage.allocations()
+                files = current["files_limit_bytes"] if args.files_gb is None else _gigabytes(args.files_gb)
+                backups = current["backups_limit_bytes"] if args.backups_gb is None else _gigabytes(args.backups_gb)
+                _print(s.usage.set_allocations(files, backups, "cli"))
+        return 0
+    finally:
+        s.db.close()
 
 
 # --- backups ---------------------------------------------------------------
@@ -247,8 +297,17 @@ def doctor_checks(config_path: str) -> list[dict]:
     if config.backup.enabled:
         rs = s.restic.repository_status()
         add("repository", rs["state"] == "present" and rs["password_configured"], json.dumps(rs, sort_keys=True))
-    tokens = [t for t in s.tokens.list() if not t["revoked_at"]]
-    add("tokens", bool(tokens), f"{len(tokens)} active token(s)", level="warning")
+    now = s.clock.now()
+    rows = s.db.all("SELECT name, expires_at FROM tokens WHERE revoked_at IS NULL")
+    active = [r for r in rows if r["expires_at"] is None or r["expires_at"] > now]
+    soon = sorted(f"{r['name']} ({(r['expires_at'] - now) / 86400:.0f} days)" for r in active if r["expires_at"] and r["expires_at"] - now < 14 * 86400)
+    expired = sorted(r["name"] for r in rows if r["expires_at"] is not None and r["expires_at"] <= now)
+    add("tokens", bool(active) and not soon and not expired, f"{len(active)} active token(s)" + (f"; expiring: {', '.join(soon)}" if soon else "")
+        + (f"; expired, revoke or replace: {', '.join(expired)}" if expired else ""), level="warning")
+    if s.cameras.engine_active:
+        states = {d.id: s.cameras.status(d.id) for d in config.cameras.devices}
+        add("cameras", all(x["state"] == "recording" for x in states.values()),
+            "; ".join(f"{k}: {x['state']}" + (f" ({x['reason']})" if x.get("reason") else "") for k, x in states.items()), level="warning")
     stale = [j["id"] for j in s.jobs.list(state="running") if (j["heartbeat"]["age_seconds"] or 0) > 300]
     add("jobs", not stale, f"running jobs without a recent heartbeat: {stale}" if stale else "no stale running jobs", level="warning")
     out = s.outbox.summary()
@@ -318,6 +377,9 @@ def build_parser() -> argparse.ArgumentParser:
     tc.add_argument("--scope", action="append")
     tc.add_argument("--ttl-days", type=float, help="lifetime in days (fractions allowed)")
     tsub.add_parser("list")
+    tn = tsub.add_parser("renew", help="extend a working token; its secret and scopes do not change")
+    tn.add_argument("token_id")
+    tn.add_argument("--ttl-days", type=float, default=180, help="days from now (default 180, at most 366)")
     tr = tsub.add_parser("revoke")
     tr.add_argument("token_id")
     t.set_defaults(func=cmd_tokens)
@@ -353,6 +415,15 @@ def build_parser() -> argparse.ArgumentParser:
     vp.add_argument("--volume", required=True)
     vp.add_argument("--yes", action="store_true")
     v.set_defaults(func=cmd_volumes)
+
+    st = sub.add_parser("storage", help="usage by area and Files/Backups allocations")
+    stsub = st.add_subparsers(dest="action", required=True)
+    stsub.add_parser("usage", help="space by area and owner (last measurement, live free space)")
+    stsub.add_parser("measure", help="measure every managed root now (read-only; slow on large repositories)")
+    sa = stsub.add_parser("allocations", help="show, or set with --files-gb/--backups-gb (number or 'none')")
+    sa.add_argument("--files-gb")
+    sa.add_argument("--backups-gb")
+    st.set_defaults(func=cmd_storage)
 
     b = sub.add_parser("backups", help="backup source ownership")
     bsub = b.add_subparsers(dest="action", required=True)

@@ -1,0 +1,124 @@
+{
+  "name": "storage_usage",
+  "request": {
+    "headers": {
+      "Authorization": "Bearer hst_tok_0000000000000001.fixture-secret-0001",
+      "Home-Services-Contract": "1"
+    },
+    "method": "GET",
+    "path": "/api/v1/storage/usage"
+  },
+  "response": {
+    "body": {
+      "allocatable_bytes": 4000000000000,
+      "allocations": {
+        "backups": {
+          "limit_bytes": null,
+          "policy": "delete_oldest",
+          "used_bytes": 5861
+        },
+        "files": {
+          "limit_bytes": null,
+          "policy": "reject_when_full",
+          "used_bytes": 122
+        }
+      },
+      "categories": [
+        {
+          "detail": "Uploaded and managed through Files & Backups.",
+          "id": "files",
+          "limit_bytes": null,
+          "name": "Files",
+          "owner": "files-backups",
+          "policy": "reject_when_full",
+          "used_bytes": 122
+        },
+        {
+          "detail": "Oldest snapshots are removed to make room; the newest of each source is kept.",
+          "id": "backups",
+          "limit_bytes": null,
+          "name": "Backups",
+          "owner": "files-backups",
+          "parts": [
+            {
+              "detail": "Older Mac snapshots and Pi service backups. Retired series can be reviewed in Backups.",
+              "id": "primary_repository",
+              "limit_bytes": null,
+              "name": "Pi backup repository",
+              "owner": "home-services",
+              "policy": "unmanaged",
+              "used_bytes": 5861
+            },
+            {
+              "detail": "Copies in Files \u203a Device Backups; never thinned out.",
+              "id": "device_backups",
+              "limit_bytes": null,
+              "name": "Phone and tablet backups",
+              "owner": "files-backups",
+              "policy": "reject_when_full",
+              "used_bytes": 0
+            }
+          ],
+          "policy": "delete_oldest",
+          "used_bytes": 5861
+        },
+        {
+          "detail": "Deleted files, removed permanently after 7 days.",
+          "id": "trash",
+          "limit_bytes": null,
+          "name": "Trash",
+          "owner": "files-backups",
+          "policy": "expires",
+          "used_bytes": 0
+        },
+        {
+          "detail": null,
+          "id": "upload_staging",
+          "limit_bytes": 2000000000,
+          "name": "In-progress uploads and app mailboxes",
+          "owner": "home-services",
+          "policy": "reserved",
+          "used_bytes": 0
+        },
+        {
+          "detail": "Recorded by Home Services for Camera Monitor; oldest unprotected footage expires first.",
+          "id": "recordings",
+          "limit_bytes": 200000000000,
+          "name": "Camera recordings",
+          "owner": "camera-monitor",
+          "policy": "delete_oldest",
+          "used_bytes": 562
+        },
+        {
+          "detail": "Read-only media from the earlier camera setup.",
+          "id": "legacy_media",
+          "limit_bytes": null,
+          "name": "Archived camera events",
+          "owner": "camera-monitor",
+          "policy": "unmanaged",
+          "used_bytes": 411
+        },
+        {
+          "detail": "Folders Home Services does not manage, such as personal archives.",
+          "id": "other",
+          "limit_bytes": null,
+          "name": "Other data on this disk",
+          "owner": null,
+          "policy": "unmanaged",
+          "used_bytes": 902186693844
+        }
+      ],
+      "free_bytes": 92423454720,
+      "measured_at": "2026-10-20T08:21:31Z",
+      "total_bytes": 994610155520,
+      "volume_id": "backup-hdd",
+      "volume_reserve_bytes": 1000000
+    },
+    "body_kind": "json",
+    "headers": {
+      "content-type": "application/json",
+      "home-services-contract": "1.9"
+    },
+    "status": 200
+  }
+}

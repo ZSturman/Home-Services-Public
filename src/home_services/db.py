@@ -6,7 +6,9 @@ own connection. WAL mode is refused on removable/exFAT-style filesystems.
 """
 from __future__ import annotations
 
+import fcntl
 import json
+import os
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -102,6 +104,13 @@ CREATE TABLE IF NOT EXISTS camera_status (
   camera_id TEXT PRIMARY KEY, recorder_heartbeat_at REAL, last_segment_at REAL,
   state TEXT, detail TEXT, updated_at REAL
 );
+
+-- Whether the picture itself is usable (cameras/image.py). A new table only,
+-- so the schema version stays and an older release still starts.
+CREATE TABLE IF NOT EXISTS camera_image (
+  camera_id TEXT PRIMARY KEY, condition TEXT NOT NULL, since REAL, dark_since REAL,
+  last_usable_at REAL, checked_at REAL
+);
 """
 
 
@@ -117,22 +126,37 @@ class Database:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         self.lock = threading.RLock()
-        self.conn = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False, timeout=10)
-        self.conn.row_factory = sqlite3.Row
+        # Switching a new database to WAL needs an exclusive lock before a
+        # SQLite transaction can protect the schema migration.
+        startup_lock = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(startup_lock, fcntl.LOCK_EX)
+            self.conn = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False, timeout=10)
+            self.conn.row_factory = sqlite3.Row
+            try:
+                self._initialize()
+            except BaseException:
+                self.conn.close()
+                raise
+        finally:
+            os.close(startup_lock)
+
+    def _initialize(self) -> None:
+        self.conn.execute("PRAGMA busy_timeout=10000")
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
-        self.conn.execute("PRAGMA busy_timeout=10000")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
-        row = self.one("SELECT value FROM meta WHERE key='schema_version'")
-        if row is not None and int(row["value"]) > SCHEMA_VERSION:
-            raise DatabaseLocationError(f"database schema {row['value']} is newer than this release ({SCHEMA_VERSION}); roll forward instead")
-        # v3: backup sources may live in an external repository Home Services cannot read.
-        if "repository" not in {r["name"] for r in self.all("PRAGMA table_info(backup_sources)")}:
-            self.execute("ALTER TABLE backup_sources ADD COLUMN repository TEXT NOT NULL DEFAULT 'primary'")
-        # Migrations only add tables and columns, so an older release still runs on a newer database.
-        self.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                     (str(SCHEMA_VERSION),))
+        with self.tx():
+            version = self.get_meta("schema_version")
+            if version is not None and int(version) > SCHEMA_VERSION:
+                raise DatabaseLocationError(
+                    f"database schema {version} is newer than this release ({SCHEMA_VERSION}); roll forward instead"
+                )
+            # v3: backup sources may live in an external repository Home Services cannot read.
+            if "repository" not in {row["name"] for row in self.all("PRAGMA table_info(backup_sources)")}:
+                self.execute("ALTER TABLE backup_sources ADD COLUMN repository TEXT NOT NULL DEFAULT 'primary'")
+            self.set_meta("schema_version", str(SCHEMA_VERSION))
 
     def execute(self, sql: str, params: tuple | dict = ()) -> int:
         with self.lock:

@@ -17,16 +17,16 @@
       "repository_state": "not_checked",
       "state": "mounted",
       "usage": {
-        "available_bytes": 210692399104,
+        "available_bytes": 92424212480,
         "total_bytes": 994610155520,
-        "used_bytes": 783917756416
+        "used_bytes": 902185943040
       },
       "uuid": "DEV-BACKUP-0001"
     },
     "body_kind": "json",
     "headers": {
       "content-type": "application/json",
-      "home-services-contract": "1.6"
+      "home-services-contract": "1.9"
     },
     "status": 200
   }

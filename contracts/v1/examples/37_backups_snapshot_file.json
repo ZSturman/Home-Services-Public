@@ -6,7 +6,7 @@
       "Home-Services-Contract": "1"
     },
     "method": "GET",
-    "path": "/api/v1/backups/snapshots/8172e6e648c42b4352e65cf32b2bf52b3f35641a7d886340feecd4a90c04e02d/content",
+    "path": "/api/v1/backups/snapshots/1362c0a9e45e0867ec2c246b27a2d86ceec9dca8983b18bf53ece7552765c40e/content",
     "query": {
       "path": "/srv/fixture/backup-source/Projects/Demo/notes.txt"
     }
@@ -20,7 +20,7 @@
     "headers": {
       "content-disposition": "attachment; filename=\"notes.txt\"",
       "content-type": "application/octet-stream",
-      "home-services-contract": "1.6"
+      "home-services-contract": "1.9"
     },
     "status": 200
   }

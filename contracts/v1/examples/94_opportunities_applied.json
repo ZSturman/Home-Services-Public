@@ -62,7 +62,7 @@
     "headers": {
       "cache-control": "no-store",
       "content-type": "application/json",
-      "home-services-contract": "1.6"
+      "home-services-contract": "1.9"
     },
     "status": 200
   }

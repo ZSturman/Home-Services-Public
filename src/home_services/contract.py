@@ -19,7 +19,7 @@ from pathlib import Path
 
 FIXED_START = 1792483200.0  # 2026-10-20T08:00:00Z
 FIXED_MTIME = 1792400000.0
-PLACEHOLDER_HOST = "https://host.example.net:8443"
+PLACEHOLDER_HOST = "https://home.example.ts.net:8443"
 
 
 def _fixture_config(root: Path) -> Path:
@@ -49,7 +49,7 @@ staging_cap_bytes = 2000000000
 [backup]
 enabled = true
 password_file = "secrets/restic-password"
-companion_repository = "sftp:backup@host.example.net:/mnt/workspace-backup/restic-repo"
+companion_repository = "sftp:backup@home.example.ts.net:/mnt/workspace-backup/restic-repo"
 [[cameras.devices]]
 id = "workspace-pi-camera"
 name = "Workspace Pi Camera"
@@ -286,6 +286,8 @@ def run_scenario(work: Path, *, with_restic: bool = True) -> tuple[list[dict], d
                   " ('evt_workspace-pi-camera_fixture_2', 'workspace-pi-camera', ?, ?)", (cam_now - 8, cam_now - 3))
     cs.db.execute("INSERT INTO camera_status (camera_id, recorder_heartbeat_at, last_segment_at, state, detail, updated_at)"
                   " VALUES ('workspace-pi-camera', ?, ?, 'recording', '', ?)", (cam_now - 1, cam_now - 2, cam_now - 1))
+    cs.db.execute("INSERT INTO camera_image (camera_id, condition, since, last_usable_at, checked_at)"
+                  " VALUES ('workspace-pi-camera', 'ok', ?, ?, ?)", (cam_now - 3600, cam_now - 2, cam_now - 2))
     first_client, client = client, TestClient(create_app(cs), base_url=PLACEHOLDER_HOST)
     cam_token, _ = cs.tokens.create("Camera Monitor (iPhone)", ["cameras:read", "cameras:control", "media:read", "jobs:read"])
     base = "/api/v1/cameras/workspace-pi-camera"
@@ -388,6 +390,33 @@ def run_scenario(work: Path, *, with_restic: bool = True) -> tuple[list[dict], d
     clock.advance(300)
     call("pairing_expired", "POST", "/api/v1/pairing/preview",
          json_body={k: expires["invitation"][k] for k in ("invitation_id", "secret")})
+
+    # Contract 1.7: usage by area and owner-set Files/Backups allocations.
+    # The fixture volume is the developer's own disk, mostly unmanaged data, so
+    # the scenario fixes the allocatable size to keep examples deterministic.
+    s.usage.allocatable = lambda total=None: 4_000_000_000_000
+    s.usage.measure()
+    owner_token, _ = s.tokens.create("Files & Backups (Mac)", ["storage:read", "storage:allocate"])
+    call("storage_usage", "GET", "/api/v1/storage/usage", token=files_token)
+    call("storage_allocations_forbidden", "PUT", "/api/v1/storage/allocations", token=files_token,
+         json_body={"files_limit_bytes": 1_000_000, "backups_limit_bytes": None})
+    files_limit = (s.usage.used()["files"] or 0) + 100
+    call("storage_allocations_set", "PUT", "/api/v1/storage/allocations", token=owner_token,
+         json_body={"files_limit_bytes": files_limit, "backups_limit_bytes": 2_000_000_000_000})
+    call("upload_allocation_exceeded", "POST", "/api/v1/transfers/uploads", token=files_token,
+         json_body={"root": "files", "path": "Documents/too-big.bin", "size": 1000, "conflict": "keep_both"},
+         note="The Files allocation is full; nothing is reserved. Delete something or raise the limit.")
+    call("backups_allocation", "GET", "/api/v1/backups/allocation", token=companion_token)
+    call("storage_allocations_cleared", "PUT", "/api/v1/storage/allocations", token=owner_token,
+         json_body={"files_limit_bytes": None, "backups_limit_bytes": None})
+
+    # Contract 1.7: backup series review; only retired or empty series can be removed.
+    manage_token, _ = s.tokens.create("Files & Backups (Mac, manage)", ["backups:read", "backups:manage"])
+    series = call("backups_series", "GET", "/api/v1/backups/series", token=manage_token).json().get("series", [])
+    if series:
+        call("backups_series_not_removable", "POST", f"/api/v1/backups/series/{series[0]['id']}/removal", token=manage_token,
+             headers={"Idempotency-Key": "fixture-removal"}, json_body={"confirm_snapshot_count": series[0]["snapshot_count"]},
+             note="Active history is thinned by the Backups limit, not removed by hand.")
 
     openapi = app.openapi()
     s.db.close()

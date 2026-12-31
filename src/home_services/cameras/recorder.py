@@ -32,6 +32,7 @@ from ..config import CameraDevice
 from ..errors import ServiceError
 from ..gate.synthetic import ANALYSIS_H, ANALYSIS_W
 from ..services import Services
+from . import image
 from .events import EventGrouper, MotionEvent
 from .store import EVENT_PAD, CameraStore, recordings_usage
 
@@ -81,6 +82,7 @@ class MotionDetector:
     _prev: bytes | None = None
     _run: int = 0
     _seen: int = 0
+    last_frame: bytes | None = None
 
     def reset(self) -> None:
         self._prev, self._run, self._seen = None, 0, 0
@@ -98,7 +100,9 @@ class MotionDetector:
         hits = []
         n = ANALYSIS_W * ANALYSIS_H
         t = self.threshold
-        for i, frame in enumerate(self.frames(path)):
+        frames = self.frames(path)
+        self.last_frame = frames[-1] if frames else None
+        for i, frame in enumerate(frames):
             self._seen += 1
             if self._seen <= self.warmup_seconds * self.fps:
                 self._prev, self._run = frame, 0
@@ -135,6 +139,7 @@ class CameraRecorder:
     state: str = "starting"
     detail: str = ""
     _events: dict[str, MotionEvent] = field(default_factory=dict)
+    image: image.ImageHealth | None = None
 
     @property
     def source(self) -> Path:
@@ -243,6 +248,7 @@ class CameraRecorder:
             self.detector.reset()
         try:
             hits = self.detector.analyse(path)
+            self._check_image(self.detector.last_frame)
         except (OSError, subprocess.TimeoutExpired):
             hits = []
         try:
@@ -257,6 +263,14 @@ class CameraRecorder:
         for i in hits:
             self._motion(start + i / self.detector.fps)
         self.last_segment_at = self.s.clock.now()
+
+    def _check_image(self, frame: bytes | None) -> None:
+        if frame is None:  # undecodable video: the check goes stale and reports unknown
+            return
+        if self.image is None:
+            self.image = image.load(self.s.db, self.device.id)
+        self.image.update(frame, self.s.clock.now())
+        image.save(self.s.db, self.device.id, self.image)
 
     def _close_chunk_quietly(self) -> None:
         try:

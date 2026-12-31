@@ -21,7 +21,7 @@
       "accept-ranges": "bytes",
       "content-disposition": "attachment; filename*=utf-8''existing%20%281%29.txt",
       "content-type": "text/plain; charset=utf-8",
-      "home-services-contract": "1.6"
+      "home-services-contract": "1.9"
     },
     "status": 200
   }

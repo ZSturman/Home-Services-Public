@@ -63,6 +63,24 @@ class UploadCreate(BaseModel):
     conflict: Literal["keep_both", "fail"] = "keep_both"
 
 
+class AllocationUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+    files_limit_bytes: int | None = Field(..., ge=0, description="Limit for ordinary files; null for no limit")
+    backups_limit_bytes: int | None = Field(..., ge=0, description="Limit for all backups on the volume; null for no limit")
+
+
+class SeriesRemovalCreate(BaseModel):
+    model_config = {"extra": "forbid"}
+    confirm_snapshot_count: int = Field(..., ge=1, description="Snapshot count the owner reviewed; refused if the series changed")
+
+
+class RemovalResult(BaseModel):
+    model_config = {"extra": "forbid"}
+    state: Literal["succeeded", "failed"]
+    removed: list[str] = Field(default_factory=list, max_length=10_000)
+    error: str | None = Field(None, max_length=500)
+
+
 class UploadComplete(BaseModel):
     create_parents: bool = False
 
@@ -377,6 +395,19 @@ def create_app(services: Services) -> FastAPI:
     def capacity(_p: Principal = Depends(scope("storage:read"))):
         return S.storage.capacity()
 
+    @app.get("/api/v1/storage/usage", tags=["storage"],
+             description="Space by area and owner, with the Files and Backups allocations (1.7). Area sizes are measured periodically.")
+    def storage_usage(_p: Principal = Depends(scope("storage:read"))):
+        return S.usage.report()
+
+    @app.get("/api/v1/storage/allocations", tags=["storage"])
+    def get_allocations(_p: Principal = Depends(scope("storage:read"))):
+        return S.usage.allocations_view()
+
+    @app.put("/api/v1/storage/allocations", tags=["storage"])
+    def put_allocations(body: AllocationUpdate, p: Principal = Depends(scope("storage:allocate"))):
+        return S.usage.set_allocations(body.files_limit_bytes, body.backups_limit_bytes, p.token_id)
+
     @app.get("/api/v1/storage/files/entries", tags=["storage"])
     def list_entries(path: str = "", limit: int = Query(200, ge=1, le=1000), cursor: str | None = None,
                      _p: Principal = Depends(scope("storage:read"))):
@@ -534,6 +565,31 @@ def create_app(services: Services) -> FastAPI:
         """Each snapshot series in the repository with the age of its newest
         snapshot. This is what is actually protected, regardless of reports."""
         return {"observed_at": iso(S.clock.now()), "overdue_after_seconds": S.backups.overdue_seconds, "groups": S.backups.groups()}
+
+    @app.get("/api/v1/backups/allocation", tags=["backups"],
+             description="The Backups allocation a snapshot writer keeps its repository within (1.7).")
+    def backup_allocation(_p: Principal = Depends(scope("backups:read"))):
+        return S.usage.backup_allocation()
+
+    @app.get("/api/v1/backups/series", tags=["backups"],
+             description="Every backup series with its age, size, writer and whether it may be removed (1.7).")
+    def backup_series(_p: Principal = Depends(scope("backups:read"))):
+        return {"series": S.removal.series()}
+
+    @app.post("/api/v1/backups/series/{series_id}/removal", status_code=201, tags=["backups"],
+              description="Owner-approved removal of a retired or empty series, performed by the repository's writer (1.7).")
+    def remove_series(series_id: str, body: SeriesRemovalCreate, p: Principal = Depends(scope("backups:manage")),
+                      key: str = Depends(require_idem)):
+        return S.removal.request(series_id, confirm_snapshot_count=body.confirm_snapshot_count, principal_id=p.token_id,
+                                 idempotency_key=key)
+
+    @app.get("/api/v1/backups/removal-requests", tags=["backups"])
+    def removal_requests(repository: str | None = None, _p: Principal = Depends(scope("backups:read"))):
+        return {"requests": S.removal.pending(repository)}
+
+    @app.post("/api/v1/backups/removal-requests/{request_id}/result", tags=["backups"])
+    def removal_result(request_id: str, body: RemovalResult, _p: Principal = Depends(scope("backups:report"))):
+        return S.removal.report(request_id, state=body.state, removed=body.removed, error=body.error)
 
     @app.get("/api/v1/backups/sources", tags=["backups"])
     def sources(_p: Principal = Depends(scope("backups:read"))):

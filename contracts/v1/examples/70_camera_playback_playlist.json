@@ -17,7 +17,7 @@
     "headers": {
       "cache-control": "private, no-store",
       "content-type": "application/vnd.apple.mpegurl",
-      "home-services-contract": "1.6"
+      "home-services-contract": "1.9"
     },
     "status": 200
   }

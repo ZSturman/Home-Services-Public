@@ -12,8 +12,13 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+import subprocess
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
+import httpx
+
+from .cameras import image
 from .db import loads
 from .errors import ServiceError
 from .services import Services
@@ -23,6 +28,7 @@ log = logging.getLogger("home_services.monitor")
 STATE_KEY = "monitor_state"
 LOW_STATE_STORE_BYTES = 2_000_000_000
 STALE_JOB_SECONDS = 600
+TOKEN_WARNING_DAYS = (14, 3)  # advance notice, then a reminder
 # Problems produced only by the (slower) backup checks; carried over unchanged by ticks that skip them.
 BACKUP_PROBLEM_PREFIXES = ("backup_overdue:", "backup_empty:", "repository:")
 
@@ -89,8 +95,54 @@ class Monitor:
                                        f"{d.name}: {st['state'].replace('_', ' ')}. {st.get('reason') or ''}".strip(),
                                        grace_seconds=180, recovered_title="Camera recording again",
                                        recovered_body=f"{d.name} is recording again."))
+                elif st["state"] == "image_unavailable":  # the condition itself was already held long enough
+                    out.append(Problem(f"camera_image:{d.id}", "Camera shows no usable picture", f"{d.name}: {st['reason']}",
+                                       grace_seconds=0, recovered_title="Camera picture is back",
+                                       recovered_body=f"{d.name} shows a picture again."))
+        out += self._service_problems()
+        out += self._token_problems()
         if include_backups and s.config.backup.enabled:
             out += self._backup_problems()
+        return out
+
+    def _service_problems(self) -> list[Problem]:
+        """One problem for everything that stopped or no longer answers."""
+        n, down = self.s.config.notifications, []
+        if n.watch_units:
+            result = subprocess.run(["systemctl", "is-active", *n.watch_units], capture_output=True, text=True, timeout=20)
+            states = result.stdout.split()
+            if len(states) == len(n.watch_units):
+                down = [f"{unit.removesuffix('.service')} is {state}" for unit, state in zip(n.watch_units, states) if state != "active"]
+        if not down:
+            for url in n.watch_urls:
+                try:
+                    ok = httpx.get(url, timeout=15).status_code == 200
+                except httpx.HTTPError:
+                    ok = False
+                if not ok:
+                    down.append(f"{urlsplit(url).hostname} does not answer")
+        if not down:
+            return []
+        return [Problem("services", "Home Services is not fully running", f"{'; '.join(down)}. The Pi itself is on.", grace_seconds=180,
+                        recovered_title="Home Services is running again", recovered_body="Every watched service is active and answers again.")]
+
+    def _token_problems(self) -> list[Problem]:
+        """Tokens in use that are about to expire. Test and abandoned tokens
+        (unused for 30 days) stay quiet; an expired one is reported for a week."""
+        now, out = self.s.clock.now(), []
+        for t in self.s.db.all("SELECT id, name, expires_at, last_used_at, created_at FROM tokens"
+                               " WHERE revoked_at IS NULL AND expires_at IS NOT NULL ORDER BY expires_at"):
+            left = t["expires_at"] - now
+            used = t["last_used_at"] or t["created_at"]
+            # A credential made for less than the notice period is expected to lapse.
+            if now - used > 30 * 86400 or t["expires_at"] - t["created_at"] <= TOKEN_WARNING_DAYS[0] * 86400 or left < -7 * 86400:
+                continue
+            for days in TOKEN_WARNING_DAYS:
+                if left <= days * 86400:
+                    when = f"expires in {_age(left)}" if left > 0 else "has expired"
+                    out.append(Problem(f"token_expiry:{t['id']}:{days}", "App access is about to expire" if left > 0 else "App access has expired",
+                                       f"The access token for {t['name']} {when}. Extend it with `home-services tokens renew {t['id']}` or pair the app again.",
+                                       priority="default", grace_seconds=0))
         return out
 
     def _backup_problems(self) -> list[Problem]:
@@ -171,6 +223,13 @@ class Monitor:
             out.append((f"run:{row['id']}", "Backup did not finish", f"{row['host']} ({row['tag']}) backup {row['state']} ({code}).", "high"))
         return out
 
+    def _picture_not_seen(self, key: str) -> bool:
+        kind, _, camera_id = key.partition(":")
+        if kind != "camera_image" or camera_id not in {d.id for d in self.s.config.cameras.devices}:
+            return False
+        seen = (self.s.cameras.status(camera_id).get("image") or {}).get("state") == "ok"
+        return not (seen and image.load(self.s.db, camera_id).condition == "ok")  # "ok" also covers a new, unconfirmed problem
+
     # --- state machine ----------------------------------------------------
 
     def _load(self) -> dict:
@@ -192,6 +251,8 @@ class Monitor:
         current = {p.key: p for p in self.problems(include_backups=include_backups)}
         if not include_backups:  # keep backup episodes untouched between the slower backup checks
             current.update({k: None for k in active if k.startswith(BACKUP_PROBLEM_PREFIXES)})
+        # A picture is only "back" once one was seen: not while it is unchecked after a restart, dark, or not recorded.
+        current.update({k: None for k in active if k not in current and self._picture_not_seen(k)})
         sent = 0
         for key, p in current.items():
             if p is None:

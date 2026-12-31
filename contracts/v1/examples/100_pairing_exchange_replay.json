@@ -15,7 +15,7 @@
   },
   "response": {
     "body": {
-      "base_url": "https://host.example.net:8443",
+      "base_url": "https://home.example.ts.net:8443",
       "connection": {
         "allowed_scopes": [
           "status:read"
@@ -44,7 +44,7 @@
     "headers": {
       "cache-control": "no-store",
       "content-type": "application/json",
-      "home-services-contract": "1.6"
+      "home-services-contract": "1.9"
     },
     "status": 200
   }

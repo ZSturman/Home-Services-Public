@@ -4,7 +4,7 @@ import XCTest
 
 final class InvitationTests: XCTestCase {
     private func uri(_ changes: [String: Any] = [:]) throws -> String {
-        var payload: [String: Any] = ["protocol": 1, "provider": "home-services", "base_url": "https://host.example.net:8443",
+        var payload: [String: Any] = ["protocol": 1, "provider": "home-services", "base_url": "https://home.example.ts.net:8443",
             "server_id": "srv_fixture", "invitation_id": "pair_fixture", "secret": "fixture-secret-0001",
             "preset": "home-page", "expires_at": "2099-01-01T00:00:00Z"]
         payload.merge(changes) { _, new in new }
@@ -18,7 +18,7 @@ final class InvitationTests: XCTestCase {
         let code = try uri()
         let pasted = try PairingInvitation.parse(" \n" + code + "\n", expectedPreset: "home-page")
         XCTAssertEqual(pasted, try PairingInvitation.parse(code, expectedPreset: "home-page"))
-        XCTAssertEqual(pasted.base_url, "https://host.example.net:8443")
+        XCTAssertEqual(pasted.base_url, "https://home.example.ts.net:8443")
         XCTAssertNoThrow(try PairingInvitation.parse(uri(["expires_at": "2099-01-01T00:00:00.123456Z"]), expectedPreset: "home-page"))
     }
 
@@ -43,7 +43,7 @@ final class InvitationTests: XCTestCase {
         }
     }
     func testIndependentProvidersAreExplicitAndCannotCrossPair() throws {
-        for provider in [PairingProvider.opportunityReview, .casinoExitRunner] {
+        for provider in [PairingProvider(id: "example-backend", tokenPrefix: "exb_")] {
             let code = try uri(["provider": provider.id])
             XCTAssertThrowsError(try PairingInvitation.parse(code, expectedPreset: "home-page"))
             XCTAssertNoThrow(try PairingInvitation.parse(code, expectedPreset: "home-page", expectedProvider: provider.id))

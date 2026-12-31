@@ -66,6 +66,14 @@
       "name": "Workspace Pi Camera",
       "status": {
         "armed": true,
+        "image": {
+          "checked_at": "2026-10-20T08:16:29Z",
+          "last_usable_at": "2026-10-20T08:16:29Z",
+          "message": "The camera shows a picture.",
+          "since": "2026-10-20T07:16:31Z",
+          "state": "ok",
+          "usable": true
+        },
         "last_video_at": "2026-10-20T08:16:29Z",
         "observed_at": "2026-10-20T08:16:31Z",
         "reason": null,
@@ -76,7 +84,7 @@
     "body_kind": "json",
     "headers": {
       "content-type": "application/json",
-      "home-services-contract": "1.6"
+      "home-services-contract": "1.9"
     },
     "status": 200
   }

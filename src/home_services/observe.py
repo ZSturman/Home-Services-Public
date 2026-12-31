@@ -67,6 +67,7 @@ def _host() -> dict:
 def record(config_path: str) -> dict:
     from .cli import doctor_checks
     from .config import load_config
+    from .hostwatch import HostWatch
     from .services import build_services
 
     now = time.time()
@@ -95,7 +96,9 @@ def record(config_path: str) -> dict:
                            " WHERE camera_id=? AND start_ts < ? AND start_ts + duration > ?",
                            (now, now - INTERVAL_SECONDS, d.id, now, now - INTERVAL_SECONDS))
             events = s.db.one("SELECT COUNT(*) AS n FROM camera_events WHERE camera_id=? AND started_at > ?", (d.id, now - INTERVAL_SECONDS))
-            cams[d.id] = {"state": st["state"], "covered_seconds": round(row["covered"] or 0, 1), "motion_events": events["n"]}
+            picture = st.get("image") or {}
+            cams[d.id] = {"state": st["state"], "covered_seconds": round(row["covered"] or 0, 1), "motion_events": events["n"],
+                          "reason": st.get("reason"), "image": picture.get("state"), "last_usable_at": picture.get("last_usable_at")}
         sample["cameras"] = cams
         try:
             sample["backups"] = [{"host": g["hostname"], "tags": g["tags"], "state": g["protection"]["state"],
@@ -110,6 +113,10 @@ def record(config_path: str) -> dict:
                                        "last_run": (src.get("last_run") or {}).get("state")}
                                       for src in s.backups.sources() if src.get("repository", "primary") != "primary"]
         sample["outbox"] = s.outbox.summary()
+        alive = HostWatch(s.db).alive_at()  # written by the notifier loop: old means no alerts are being sent
+        if alive is not None:
+            sample["outbox"]["notifier_age_seconds"] = round(now - alive)
+        sample["host"]["outages"] = [{k: o[k] for k in ("clean", "down_at", "up_at", "seconds", "reason")} for o in HostWatch(s.db).history()[:5]]
         jobs = s.db.one("SELECT COUNT(*) AS n FROM jobs WHERE state IN ('failed','interrupted') AND finished_at > ?", (now - INTERVAL_SECONDS,))
         sample["jobs_failed"] = jobs["n"]
     finally:
@@ -145,6 +152,11 @@ def summarize(samples: list[dict]) -> tuple[list[str], list[str]]:
     problems: list[str] = []
     span = (samples[-1]["ts"] - samples[0]["ts"]) / 3600
     lines = [f"{len(samples)} samples over {span:.1f} h ({samples[0]['at']} .. {samples[-1]['at']})"]
+    # Missing samples are missing evidence: the host was down or the timer stopped.
+    for a, b in zip(samples, samples[1:]):
+        if b["ts"] - a["ts"] > INTERVAL_SECONDS * 2.5:
+            lines.append(f"no samples for {(b['ts'] - a['ts']) / 3600:.1f} h from {a['at']}")
+            problems.append(f"no samples for {(b['ts'] - a['ts']) / 3600:.1f} h from {a['at']}: the host was probably down")
     for group in ("units", "predecessor", "compatibility"):
         for name in sorted({name for s in samples for name in s.get(group, {})}):
             if name == "last_backup":
@@ -166,6 +178,9 @@ def summarize(samples: list[dict]) -> tuple[list[str], list[str]]:
         low = [s["at"] for s in samples if cam in s.get("cameras", {}) and s["cameras"][cam]["covered_seconds"] < INTERVAL_SECONDS * 0.95]
         events = sum(s["cameras"][cam]["motion_events"] for s in samples if cam in s.get("cameras", {}))
         lines.append(f"camera {cam}: coverage min {min(cov) / INTERVAL_SECONDS:.0%}, {len(low)} intervals under 95%, {events} motion events")
+        picture = samples[-1]["cameras"][cam]
+        if picture.get("state") == "image_unavailable":
+            problems.append(f"camera {cam} shows no usable picture: {picture.get('reason')}")
         if len(low) > 1:  # the first sample after a restart or reboot can be short
             problems.append(f"camera {cam} recording coverage under 95% in {len(low)} intervals")
     mem = [s["host"]["mem_available"] for s in samples if s.get("host", {}).get("mem_available")]

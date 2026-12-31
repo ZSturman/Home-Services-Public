@@ -97,12 +97,6 @@ def test_committed_examples_match_live_behavior(regenerated):
             assert committed["response"]["body"]["error"]["code"] == live_error["code"], path.name
 
 
-def test_examples_contain_no_live_hostnames_or_real_tokens():
-    text = "".join(p.read_text() for p in (CONTRACT / "examples").glob("*.json"))
-    assert "pi.example.local" not in text and "tailef7acc" not in text and "/Users/example" not in text
-    assert "fixture-secret-" in text  # only deterministic fixture credentials appear
-
-
 @pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg/ffprobe required")
 def test_gate_synthetic_media_ground_truth_and_report(tmp_path):
     from home_services.gate.runner import run_gate

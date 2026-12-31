@@ -1,6 +1,6 @@
 [project]
 name = "home-services"
-version = "0.4.10"
+version = "0.5.10"
 description = "Optional private Linux/Pi backend: storage guards, managed transfers, durable jobs, backup recovery, camera gate"
 readme = "README.md"
 requires-python = ">=3.11"

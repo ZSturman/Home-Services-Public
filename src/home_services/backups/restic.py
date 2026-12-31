@@ -95,6 +95,22 @@ class Restic:
             raise ResticError("restic exited with an error", details={"exit_code": proc.returncode, "stderr": proc.stderr[-2000:]})
         return proc
 
+    # --- owner-approved removal (contract 1.7) ------------------------------
+    # The only writes Home Services makes to a repository: forgetting exactly
+    # the snapshot IDs an owner approved for a retired or empty series, then
+    # pruning. No policy-based retention, never `init`.
+
+    def forget(self, snapshot_ids: list[str]) -> None:
+        ids = [safe_snapshot_id(i) for i in snapshot_ids]
+        if not ids:
+            return
+        self._run(["forget", *ids], timeout=1800)
+        with self._cache_lock:
+            self._cache = None
+
+    def prune(self) -> None:
+        self._run(["prune"], timeout=6 * 3600)
+
     # --- read-only operations ---------------------------------------------
 
     def repository_status(self) -> dict:

@@ -51,7 +51,12 @@ def test_queue_replay_and_payload_collision(relay):
 
 def test_ack_updates_snapshot_and_is_idempotent(relay):
     c, sync, phone = relay
-    post(c, phone, "approve", article_id="draft-1", revision="r1", request_id="op", review_digest="d1")
+    scheduled_date = "2099-04-08T15:45:00Z"
+    queued = post(c, phone, "approve", article_id="draft-1", revision="r1", request_id="op",
+                  review_digest="d1", scheduled_date=scheduled_date)
+    assert queued.status_code == 200
+    request = post(c, sync, "pending").json()["operations"][0]["request"]
+    assert request["scheduled_date"] == scheduled_date and request["review_digest"] == "d1"
     applied = {**ARTICLE, "revision": "r2", "approval": "d1", "status": "ready to publish"}
     result = dict(request_id="op", state="applied", result={"status": "ok", "article": applied})
     receipt = post(c, sync, "resolve", **result).json()["operation"]

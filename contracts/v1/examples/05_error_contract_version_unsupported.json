@@ -14,18 +14,18 @@
         "code": "contract_version_unsupported",
         "details": {
           "requested": "2",
-          "server_version": "0.4.10",
+          "server_version": "0.5.10",
           "supported_majors": [
             1
           ]
         },
-        "message": "this server implements contract 1.6; update the client or server"
+        "message": "this server implements contract 1.9; update the client or server"
       }
     },
     "body_kind": "json",
     "headers": {
       "content-type": "application/json",
-      "home-services-contract": "1.6"
+      "home-services-contract": "1.9"
     },
     "status": 400
   }

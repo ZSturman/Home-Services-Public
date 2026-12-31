@@ -18,6 +18,7 @@ import httpx
 
 from .errors import ServiceError
 from .services import Services
+from .usage import MEASURE_INTERVAL_SECONDS, area_for
 
 log = logging.getLogger("home_services.worker")
 LEASE_SECONDS = 120
@@ -134,6 +135,8 @@ def run_restore(s: Services, job: dict, owner: str, stop: Stop) -> None:
         log.warning("job %s lease lost; leaving state to the reaper", job["id"])
         return
     result = {"destination": {"root": "files", "path": rel}, "summary": summary}
+    if s.usage is not None and summary.get("bytes_restored"):
+        s.usage.add(area_for(rel), int(summary["bytes_restored"]))  # restored data uses the Files allocation
     if reason is None and not summary.get("stopped"):
         s.jobs.finish(job["id"], owner, "succeeded", result=result)
     elif reason == "cancelled":
@@ -148,7 +151,54 @@ def run_restore(s: Services, job: dict, owner: str, stop: Stop) -> None:
         s.jobs.finish(job["id"], owner, "failed", result=result, error=summary.get("error"))
 
 
-HANDLERS = {"storage.cleanup": run_storage_cleanup, "backup.restore": run_restore}
+def run_storage_usage(s: Services, job: dict, owner: str, stop: Stop) -> None:
+    """Measures each managed root's size (read-only) for allocations."""
+    with JobContext(s, job, owner, stop) as ctx:
+        try:
+            sample = s.usage.measure(should_stop=ctx.should_stop)
+        except InterruptedError:
+            sample = None
+        except ServiceError as exc:
+            s.jobs.finish(job["id"], owner, "blocked", error={"code": exc.code, "message": exc.message, **exc.details})
+            return
+    if ctx.reason == "lease_lost":
+        return
+    if sample is None:
+        s.jobs.finish(job["id"], owner, "interrupted", error={"code": ctx.reason or "stopped", "message": "measurement stopped"})
+        return
+    s.jobs.finish(job["id"], owner, "succeeded", result={"measured_at": sample["measured_at"], "sizes": sample["sizes"]})
+
+
+def run_remove_series(s: Services, job: dict, owner: str, stop: Stop) -> None:
+    """Forgets exactly the owner-approved snapshots of a retired or empty
+    series in the primary repository, then prunes, under the writer lease."""
+    params = job["params"]
+    try:
+        ids = s.removal.approved_snapshots(params)
+        s.removal.acquire_lease(job["id"])
+    except ServiceError as exc:
+        state = "blocked" if exc.code == "repository_busy" else "failed"
+        s.jobs.finish(job["id"], owner, state, error={"code": exc.code, "message": exc.message, **exc.details})
+        return
+    try:
+        with JobContext(s, job, owner, stop) as ctx:
+            ctx.progress = {"phase": "forget", "snapshots": len(ids)}
+            s.restic.forget(ids)
+            ctx.progress = {"phase": "prune"}
+            s.restic.prune()
+    except ServiceError as exc:
+        s.jobs.finish(job["id"], owner, "failed", error={"code": exc.code, "message": exc.message, **exc.details})
+        return
+    finally:
+        s.removal.release_lease(job["id"])
+    if ctx.reason == "lease_lost":
+        return
+    s.jobs.create("storage.usage", {}, idempotency_key=f"after-removal:{job['id']}", created_by="series-removal")
+    s.jobs.finish(job["id"], owner, "succeeded", result={"series_id": params["series_id"], "removed": ids})
+
+
+HANDLERS = {"storage.cleanup": run_storage_cleanup, "storage.usage": run_storage_usage, "backup.restore": run_restore,
+            "backup.remove_series": run_remove_series}
 
 
 def work_once(s: Services, queue: str, owner: str, stop: Stop) -> bool:
@@ -172,6 +222,9 @@ def work_once(s: Services, queue: str, owner: str, stop: Stop) -> bool:
 def schedule_maintenance(s: Services) -> None:
     bucket = int(s.clock.now() // CLEANUP_INTERVAL_SECONDS)
     s.jobs.create("storage.cleanup", {}, idempotency_key=f"scheduled:{bucket}", created_by="scheduler")
+    if s.usage is not None and s.usage.sample_is_stale():
+        usage_bucket = int(s.clock.now() // MEASURE_INTERVAL_SECONDS)
+        s.jobs.create("storage.usage", {}, idempotency_key=f"scheduled-usage:{usage_bucket}", created_by="scheduler")
 
 
 def run_worker(s: Services, queue: str, poll_seconds: float = 2.0) -> None:
@@ -196,17 +249,32 @@ def run_notifier(s: Services, poll_seconds: float = 5.0) -> None:
     outbox and retry with backoff."""
     from .monitor import Monitor
 
+    from .heartbeat import Heartbeat, describe as describe_silence
+    from .hostwatch import HostWatch, describe
+
     stop = Stop()
     monitor = Monitor(s)
-    warned = False
+    host = HostWatch(s.db)
+    heartbeat = Heartbeat(s.db, s.config.notifications.heartbeat_minutes)
+    warned = checks_ok = False
     next_check = next_backup_check = 0.0
     with httpx.Client() as client:
         while not stop.requested:
             now = time.monotonic()
+            try:
+                outage = host.beat()
+                if outage and not outage["clean"]:
+                    title, body = describe(outage)
+                    s.outbox.enqueue(f"host_outage:{outage['boot_id']}", title, body, priority="high", tags=["warning"])
+                    log.warning("%s: %s", title, body)
+            except Exception:
+                log.exception("host watch failed")
             if now >= next_check:
                 include_backups = now >= next_backup_check
                 try:
+                    checks_ok = False
                     result = monitor.tick(include_backups=include_backups)
+                    checks_ok = True
                     if result["enqueued"]:
                         log.info("monitor: %s", result)
                 except Exception:  # a monitor bug must not stop delivery
@@ -226,4 +294,16 @@ def run_notifier(s: Services, poll_seconds: float = 5.0) -> None:
             result = s.outbox.deliver_due(client, url)
             if result["retrying_or_failed"]:
                 log.warning("notification delivery: %s", result)
+            try:
+                if checks_ok and host.synced():
+                    silence = heartbeat.beat(client, url)
+                    # After a power cut the "restarted unexpectedly" message already says it is back.
+                    if silence and not s.db.one("SELECT 1 FROM outbox WHERE dedupe_key LIKE 'host_outage:%' AND created_at > ?", (silence["since"],)):
+                        title, body = describe_silence(silence)
+                        s.outbox.enqueue(f"heartbeat_back:{silence['since']:.0f}", title, body)
+            except httpx.HTTPError as exc:  # never log the URL (it carries the private topic)
+                log.warning("heartbeat not accepted: %s", type(exc).__name__)
+            except Exception:
+                log.exception("heartbeat failed")
             stop.event.wait(poll_seconds)
+    host.stopping()

@@ -13,7 +13,7 @@
     "body": null,
     "body_kind": "json",
     "headers": {
-      "home-services-contract": "1.6"
+      "home-services-contract": "1.9"
     },
     "status": 204
   }

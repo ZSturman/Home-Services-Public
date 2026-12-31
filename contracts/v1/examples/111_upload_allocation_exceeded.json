@@ -1,0 +1,39 @@
+{
+  "name": "upload_allocation_exceeded",
+  "note": "The Files allocation is full; nothing is reserved. Delete something or raise the limit.",
+  "request": {
+    "body": {
+      "conflict": "keep_both",
+      "path": "Documents/too-big.bin",
+      "root": "files",
+      "size": 1000
+    },
+    "headers": {
+      "Authorization": "Bearer hst_tok_0000000000000001.fixture-secret-0001",
+      "Home-Services-Contract": "1"
+    },
+    "method": "POST",
+    "path": "/api/v1/transfers/uploads"
+  },
+  "response": {
+    "body": {
+      "error": {
+        "code": "allocation_exceeded",
+        "details": {
+          "allocation": "files",
+          "limit_bytes": 222,
+          "requested_bytes": 1000,
+          "reserved_bytes": 0,
+          "used_bytes": 122
+        },
+        "message": "the files allocation is full"
+      }
+    },
+    "body_kind": "json",
+    "headers": {
+      "content-type": "application/json",
+      "home-services-contract": "1.9"
+    },
+    "status": 507
+  }
+}

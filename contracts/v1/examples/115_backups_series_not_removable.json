@@ -1,0 +1,33 @@
+{
+  "name": "backups_series_not_removable",
+  "note": "Active history is thinned by the Backups limit, not removed by hand.",
+  "request": {
+    "body": {
+      "confirm_snapshot_count": 1
+    },
+    "headers": {
+      "Authorization": "Bearer hst_tok_000000000000000c.fixture-secret-0016",
+      "Home-Services-Contract": "1",
+      "Idempotency-Key": "fixture-removal"
+    },
+    "method": "POST",
+    "path": "/api/v1/backups/series/ser_04e21903d23eb03e/removal"
+  },
+  "response": {
+    "body": {
+      "error": {
+        "code": "series_not_removable",
+        "details": {
+          "series_id": "ser_04e21903d23eb03e"
+        },
+        "message": "a registered backup still writes this series"
+      }
+    },
+    "body_kind": "json",
+    "headers": {
+      "content-type": "application/json",
+      "home-services-contract": "1.9"
+    },
+    "status": 409
+  }
+}

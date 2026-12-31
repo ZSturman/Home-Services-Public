@@ -1,0 +1,32 @@
+{
+  "name": "storage_allocations_forbidden",
+  "request": {
+    "body": {
+      "backups_limit_bytes": null,
+      "files_limit_bytes": 1000000
+    },
+    "headers": {
+      "Authorization": "Bearer hst_tok_0000000000000001.fixture-secret-0001",
+      "Home-Services-Contract": "1"
+    },
+    "method": "PUT",
+    "path": "/api/v1/storage/allocations"
+  },
+  "response": {
+    "body": {
+      "error": {
+        "code": "forbidden",
+        "details": {
+          "required_scope": "storage:allocate"
+        },
+        "message": "token lacks the storage:allocate scope"
+      }
+    },
+    "body_kind": "json",
+    "headers": {
+      "content-type": "application/json",
+      "home-services-contract": "1.9"
+    },
+    "status": 403
+  }
+}

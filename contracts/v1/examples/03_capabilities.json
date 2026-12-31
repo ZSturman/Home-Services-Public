@@ -43,11 +43,23 @@
             "reason": "not owned by Home Services during migration",
             "state": "unavailable"
           },
+          "series_removal": {
+            "eligible": [
+              "retired",
+              "empty"
+            ],
+            "scope": "backups:manage",
+            "state": "available",
+            "writers": {
+              "companion": "files-backups-companion",
+              "primary": "home-services"
+            }
+          },
           "snapshots": {
             "state": "available"
           },
           "source_registration": {
-            "companion_repository": "sftp:backup@host.example.net:/mnt/workspace-backup/restic-repo",
+            "companion_repository": "sftp:backup@home.example.ts.net:/mnt/workspace-backup/restic-repo",
             "state": "available"
           }
         },
@@ -161,6 +173,14 @@
           }
         },
         "storage": {
+          "allocations": {
+            "areas": [
+              "files",
+              "backups"
+            ],
+            "scope": "storage:allocate",
+            "state": "available"
+          },
           "browse": {
             "state": "available"
           },
@@ -188,6 +208,10 @@
           "permanent_delete": {
             "reason": "not offered; managed Trash purges after the retention window",
             "state": "unavailable"
+          },
+          "usage": {
+            "measured_every_seconds": 21600,
+            "state": "available"
           },
           "volume_identity_checks": {
             "state": "available",
@@ -217,7 +241,7 @@
     "body_kind": "json",
     "headers": {
       "content-type": "application/json",
-      "home-services-contract": "1.6"
+      "home-services-contract": "1.9"
     },
     "status": 200
   }

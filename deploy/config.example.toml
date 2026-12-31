@@ -1,8 +1,8 @@
-# Home Services production configuration (first target: the existing Pi).
+# Home Services configuration.
 # Install as /etc/home-services/config.toml (mode 0640, group home-services).
 # No secrets here: they live in /etc/home-services/secrets/ (mode 0600).
 environment = "production"
-# Application-data filesystem (SD/system disk ext4). Never the exFAT HDD.
+# Application-data filesystem (SD/system disk ext4). Not the data disk.
 data_dir = "/var/lib/home-services"
 
 [network]
@@ -17,19 +17,18 @@ bind_interfaces = []
 probe = "linux"
 
 [[volumes]]
-id = "backup-hdd"
-mount = "/mnt/workspace-backup"
+id = "data"
+mount = "/mnt/data"
 # `sudo blkid -s UUID -o value <device>` -- must match the existing fstab UUID.
 uuid = "REPLACE-WITH-FILESYSTEM-UUID"
-fstype = "exfat"
+fstype = "ext4"   # or exfat, as shown by findmnt
 [volumes.roots]
 files = "home-services/files"
 staging = "home-services/staging"
 recordings = "home-services/recordings"
-restic_repository = "restic-repo"      # existing repository, read-only to Home Services
-legacy_media = "camera"                # predecessor snapshots/events, read-only
+# restic_repository = "restic-repo"    # existing repository, read-only to Home Services
 # Optional: add with backup.companion_password_file below. Never a new writer.
-# companion_recovery = "files-backups/mac-projects"
+# companion_recovery = "files-backups/my-mac"
 
 [limits]
 volume_reserve_bytes = 10000000000
@@ -39,7 +38,7 @@ trash_retention_days = 7
 staging_abandon_hours = 24
 
 [backup]
-enabled = true
+enabled = false
 password_file = "/etc/home-services/secrets/restic-password"
 restores_dir = "Restores"
 # Locator the Files & Backups Mac companion passes to its own restic.
@@ -49,7 +48,7 @@ companion_repository = ""
 # companion_password_file = "/etc/home-services/secrets/companion-restic-password"
 
 # Keep rules for `home-services backups retention-preview` (read-only).
-# These match the predecessor's daily `restic forget`; nothing applies them.
+# Nothing applies them.
 [backup.retention]
 keep_hourly = 24
 keep_daily = 14
@@ -59,24 +58,29 @@ keep_monthly = 12
 # A series nothing writes any more (snapshots are kept and stay restorable):
 # no overdue/empty alerts for it. Owner decision; example only.
 # [[backup.retired_series]]
-# host = "mac.example.local"
-# tag = "mac-workspace"
+# host = "old-mac.local"
+# tag = "documents"
 # reason = "replaced by the Files & Backups companion job"
 
 [cameras]
-engine = "none"   # until the feasibility gate passes on this host
+engine = "none"                   # "hls-recorder" records the cameras below
 retention_days = 30               # footage overlapping motion events
 continuous_retention_hours = 168  # 7 days without motion
-[[cameras.devices]]
-id = "workspace-pi-camera"
-name = "Workspace Pi Camera"
-kind = "usb"
+# [[cameras.devices]]
+# id = "front-door"
+# name = "Front Door"
+# kind = "usb"
+# source = "/run/my-camera/index.m3u8"
 
 [notifications]
 enabled = false
 ntfy_url_file = "/etc/home-services/secrets/ntfy-url"
+# ntfy delivers "no signal from the Raspberry Pi" after this much silence; 0 is off.
+heartbeat_minutes = 30
+# One alert if any of these is stopped, or a URL does not answer, for 3 minutes.
+# Leave the camera units out: "Camera not recording" already covers them.
+watch_units = ["home-services-gateway.service", "home-services-worker@storage.service"]
+watch_urls = ["http://127.0.0.1:8790/healthz"]
 
 [legacy_contract]
-enabled = true
-workspace_volume = ""
-backup_volume = "backup-hdd"
+enabled = false

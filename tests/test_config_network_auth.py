@@ -122,7 +122,8 @@ def test_production_example_config_loads():
     from pathlib import Path
     cfg = load_config(Path(__file__).resolve().parents[1] / "deploy" / "config.example.toml")
     assert cfg.environment == "production" and cfg.mount_probe == "linux"
-    assert cfg.volume_for_role("restic_repository").mount == "/mnt/workspace-backup"
+    assert cfg.volume_for_role("files").mount == "/mnt/data"
+    assert not cfg.volume_for_role("restic_repository")  # optional parts are off
     assert cfg.backup.retention.restic_args() == ["--keep-hourly", "24", "--keep-daily", "14",
                                                   "--keep-weekly", "8", "--keep-monthly", "12"]
 

@@ -34,7 +34,7 @@ def main():
         create_dev_fixtures(root)
         s = build_services(load_config(_fixture_config(root)))
         try:
-            invite = Connections(s).invite(preset="home-page", name="Swift fixture", url="https://host.example.net:8443")
+            invite = Connections(s).invite(preset="home-page", name="Swift fixture", url="https://home.example.ts.net:8443")
             payload = invite["invitation"]
             cases = [(invite["pairing_uri"], True), (" \n" + invite["pairing_uri"] + "\n", True)]
             cases.append((encode(payload | {"expires_at": "2099-01-01T00:00:00.123456Z"}), True))

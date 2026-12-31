@@ -13,7 +13,7 @@
       "volumes": [
         {
           "capacity": {
-            "free_bytes": 210681536512,
+            "free_bytes": 92118036480,
             "total_bytes": 994610155520
           },
           "filesystem": "exfat",
@@ -33,7 +33,7 @@
     "body_kind": "json",
     "headers": {
       "content-type": "application/json",
-      "home-services-contract": "1.6"
+      "home-services-contract": "1.9"
     },
     "status": 200
   }

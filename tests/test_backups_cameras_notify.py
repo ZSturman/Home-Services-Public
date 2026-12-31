@@ -1,6 +1,7 @@
 import ast
 import json
 import shutil
+import time
 from pathlib import Path
 
 import httpx
@@ -33,13 +34,28 @@ def test_run_refused_without_repository_and_never_initializes(env):
 
 
 def test_no_code_path_runs_restic_init_forget_or_prune():
+    """Home Services never initializes a repository or applies retention.
+    The one exception (contract 1.7) is an owner-approved removal of a retired
+    or empty series: only `Restic.forget`/`Restic.prune` build those argvs and
+    only the `backup.remove_series` worker calls them."""
+    allowed = {("restic.py", "forget"): {"forget"}, ("restic.py", "prune"): {"prune"}}
     for py in SRC.rglob("*.py"):
         if py.name == "devfixtures.py":  # creates disposable fixture repositories only
             continue
-        for node in ast.walk(ast.parse(py.read_text())):
+        tree = ast.parse(py.read_text())
+        functions = [f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)]
+        for node in ast.walk(tree):
             if isinstance(node, (ast.List, ast.Tuple)):
-                words = [e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
-                assert not {"init", "forget", "prune"} & set(words), f"{py} builds a destructive restic argv: {words}"
+                words = {e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)}
+                destructive = {"init", "forget", "prune"} & words
+                if not destructive:
+                    continue
+                owner = next((f.name for f in functions if f.lineno <= node.lineno <= (f.end_lineno or f.lineno)), None)
+                assert destructive <= allowed.get((py.name, owner), set()), f"{py}:{node.lineno} builds a destructive restic argv: {words}"
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("forget", "prune") \
+                    and isinstance(node.func.value, ast.Attribute) and node.func.value.attr == "restic":
+                caller = next((f.name for f in functions if f.lineno <= node.lineno <= (f.end_lineno or f.lineno)), None)
+                assert (py.name, caller) == ("worker.py", "run_remove_series"), f"{py}:{node.lineno} calls restic.{node.func.attr}"
 
 
 def _fixture_source(e):
@@ -284,12 +300,16 @@ def test_external_repository_source_is_status_only_with_its_own_lease(restic_env
 
 def test_observation_record_and_report(env):
     from home_services.observe import INTERVAL_SECONDS, load_samples, record, summarize
+    from home_services.hostwatch import HostWatch
+    assert "notifier_age_seconds" not in record(str(env.config_path))["outbox"]  # it never ran here
+    HostWatch(env.s.db)._save({"boot_id": "b", "alive_at": time.time() - 1200})
     sample = record(str(env.config_path))
+    assert 1195 <= sample["outbox"]["notifier_age_seconds"] <= 1260
     assert set(sample) >= {"units", "predecessor", "doctor", "host", "readiness", "cameras", "outbox"}
     text = json.dumps(sample)
     assert str(env.mount) not in text and "hst_" not in text
     samples = load_samples(env.config.data_dir, hours=1)
-    assert len(samples) == 1
+    assert len(samples) == 2
     good = {"ts": 0, "at": "t0", "units": {"u": {"active": "active", "restarts": 0}}, "predecessor": {}, "doctor": {},
             "host": {"mem_available": 2e9, "load5": 0.5}, "cameras": {"c": {"covered_seconds": INTERVAL_SECONDS, "motion_events": 1}},
             "outbox": {"failed": 0}, "jobs_failed": 0, "backups": []}

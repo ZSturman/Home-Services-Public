@@ -23,7 +23,7 @@ MAX_MEDIA_EDIT = 16_000_000  # base64 phone images; the Mac validates names, has
 MAX_PENDING_BATCH = 24_000_000
 MUTATIONS = {
     "save_article": {"markdown", "title", "summary", "tags", "cover_image", "media"},
-    "approve": {"review_digest"}, "archive": set(), "restore": set(),
+    "approve": {"review_digest", "scheduled_date"}, "archive": set(), "restore": set(),
 }
 READ_FIELDS = {"id", "title", "slug", "summary", "tags", "projects", "cover", "markdown", "workspace",
                "revision", "review_digest", "approval", "status", "asset_error", "post_on", "published_at",

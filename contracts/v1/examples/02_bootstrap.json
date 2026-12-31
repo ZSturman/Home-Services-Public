@@ -21,7 +21,7 @@
         "supported_majors": [
           1
         ],
-        "version": "1.6"
+        "version": "1.9"
       },
       "environment": "development",
       "product": "home-services",
@@ -66,12 +66,12 @@
           "transfers:write"
         ]
       },
-      "version": "0.4.10"
+      "version": "0.5.10"
     },
     "body_kind": "json",
     "headers": {
       "content-type": "application/json",
-      "home-services-contract": "1.6"
+      "home-services-contract": "1.9"
     },
     "status": 200
   }

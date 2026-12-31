@@ -11,7 +11,7 @@ from home_services.errors import ServiceError
 
 
 def invitation(env, preset="home-page", scopes=None):
-    return Connections(env.s).invite(preset=preset, name="Fixture app", url="https://host.example.net:8443", scopes=scopes)
+    return Connections(env.s).invite(preset=preset, name="Fixture app", url="https://home.example.ts.net:8443", scopes=scopes)
 
 
 def claim(invite, **extra):
@@ -201,7 +201,7 @@ def test_connection_data_private_and_validation_does_not_echo_secrets(env):
 
 def test_cli_invite_list_adopt_update_and_revoke(env, capsys):
     prefix = ["--config", str(env.config_path), "connections"]
-    assert main(prefix + ["invite", "--name", "Home Page", "--preset", "home-page", "--base-url", "https://host.example.net:8443"]) == 0
+    assert main(prefix + ["invite", "--name", "Home Page", "--preset", "home-page", "--base-url", "https://home.example.ts.net:8443"]) == 0
     invite = json.loads(capsys.readouterr().out)
     assert "homeservices://pair#" in invite["pairing_uri"]
     assert main(prefix + ["list"]) == 0

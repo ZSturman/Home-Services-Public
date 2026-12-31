@@ -18,6 +18,7 @@ from .db import Database
 from .errors import Conflict, NotFound, PathNotAllowed, ServiceError
 from .runtime import Clock, IdFactory, iso
 from .storage import Storage, keep_both_name
+from .usage import area_for
 from .volumes import contained
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -72,6 +73,8 @@ class Transfers:
                 return self.view(row["id"]), False
         with self.db.tx():
             self.storage.ensure_space(size)
+            if self.storage.usage is not None:
+                self.storage.usage.check(area_for(rel), size)
             upload_id = self.ids.new("upl")
             now = self.clock.now()
             self.db.execute(
@@ -170,6 +173,8 @@ class Transfers:
         published = str(target.relative_to(files_root))
         self.db.execute("UPDATE uploads SET state='published', published_path=?, sha256=?, updated_at=? WHERE id=?",
                         (published, digest, self.clock.now(), upload_id))
+        if self.storage.usage is not None:
+            self.storage.usage.add(area_for(published), size)
         view = self.view(upload_id)
         view["verification"] = {"size": "matched", "sha256": "matched" if row["sha256"] else "computed_by_server"}
         return view

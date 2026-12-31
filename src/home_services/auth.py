@@ -25,11 +25,13 @@ SCOPES = {
     "chewsense:collect": "Chew Sense Mac: download and acknowledge deposits, publish the status copy",
     "storage:read": "List volumes/roots, browse and download managed files",
     "storage:write": "Create directories, move to and restore from managed Trash",
+    "storage:allocate": "Set the Files and Backups storage limits on this server",
     "transfers:write": "Create, append to, complete, and cancel upload sessions",
     "jobs:read": "Read durable job status",
     "jobs:write": "Create and cancel maintenance jobs",
     "backups:read": "Repository status, snapshot browsing, archived-file download",
     "backups:restore": "Create bounded restore jobs into fresh destinations",
+    "backups:manage": "Approve removal of retired or empty backup series",
     "backups:report": "Register a backup source and report runs (Files & Backups companion)",
     "cameras:read": "List cameras and their capabilities",
     "cameras:control": "Arm/disarm cameras and create live/media sessions",
@@ -42,12 +44,13 @@ PRESETS = {
     "home-page": ["status:read"],
     "content-manager": ["articles:read", "articles:review"],
     "article-companion": ["articles:read", "articles:sync"],
-    "opportunity-review": ["opportunities:read", "opportunities:review"],
-    "opportunity-companion": ["opportunities:read", "opportunities:sync"],
+    # opportunity-review / opportunity-companion presets removed 2026-12-16: Opportunity Review is
+    # permanently retired. The opportunities:* scopes and relay endpoint stay for contract 1.4.
     "chewsense-phone": ["chewsense:deposit"],
     "chewsense-mac": ["chewsense:collect"],
     "camera-monitor": ["cameras:read", "cameras:control", "media:read", "jobs:read"],
-    "files-backups": ["storage:read", "storage:write", "transfers:write", "jobs:read", "jobs:write", "backups:read", "backups:restore"],
+    "files-backups": ["storage:read", "storage:write", "storage:allocate", "transfers:write", "jobs:read", "jobs:write", "backups:read",
+                      "backups:restore", "backups:manage"],
     "files-backups-companion": ["backups:report", "backups:read", "jobs:read"],
     "home-platform-legacy": ["legacy:storage-contract"],
     "admin": sorted(SCOPES),
@@ -99,6 +102,19 @@ class TokenStore:
 
     def list(self) -> list[dict]:
         return [self.describe(r["id"]) for r in self.db.all("SELECT id FROM tokens ORDER BY created_at")]
+
+    def renew(self, token_id: str, ttl_days: float) -> dict:
+        """Move the expiry of a working token. The secret and scopes stay, so
+        no app needs changing. Expired or revoked tokens cannot be revived."""
+        if not 0 < ttl_days <= 366:
+            raise ValueError("ttl_days must be between 0 and 366")
+        now = self.clock.now()
+        if self.db.execute("UPDATE tokens SET expires_at=? WHERE id=? AND revoked_at IS NULL AND expires_at > ?",
+                           (now + ttl_days * 86400, token_id, now)) == 0:
+            info = self.describe(token_id)  # raises NotFound for unknown IDs
+            raise ValueError("the token is revoked" if info["revoked_at"] else "the token never expires" if not info["expires_at"]
+                             else "the token has expired; create a new one or pair the app again")
+        return self.describe(token_id)
 
     def revoke(self, token_id: str) -> dict:
         if self.db.execute("UPDATE tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL", (self.clock.now(), token_id)) == 0:

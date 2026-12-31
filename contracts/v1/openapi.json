@@ -1,6 +1,43 @@
 {
   "components": {
     "schemas": {
+      "AllocationUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "backups_limit_bytes": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Limit for all backups on the volume; null for no limit",
+            "title": "Backups Limit Bytes"
+          },
+          "files_limit_bytes": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Limit for ordinary files; null for no limit",
+            "title": "Files Limit Bytes"
+          }
+        },
+        "required": [
+          "files_limit_bytes",
+          "backups_limit_bytes"
+        ],
+        "title": "AllocationUpdate",
+        "type": "object"
+      },
       "ArmRequest": {
         "properties": {
           "armed": {
@@ -220,6 +257,44 @@
         "title": "ProtectRequest",
         "type": "object"
       },
+      "RemovalResult": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "removed": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10000,
+            "title": "Removed",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "succeeded",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "RemovalResult",
+        "type": "object"
+      },
       "RestoreCreate": {
         "properties": {
           "include": {
@@ -324,6 +399,22 @@
           }
         },
         "title": "RunStart",
+        "type": "object"
+      },
+      "SeriesRemovalCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm_snapshot_count": {
+            "description": "Snapshot count the owner reviewed; refused if the series changed",
+            "minimum": 1.0,
+            "title": "Confirm Snapshot Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "confirm_snapshot_count"
+        ],
+        "title": "SeriesRemovalCreate",
         "type": "object"
       },
       "SourceRegister": {
@@ -485,9 +576,9 @@
     }
   },
   "info": {
-    "description": "Private Home Services API, contract 1.6. See docs/API.md.",
+    "description": "Private Home Services API, contract 1.9. See docs/API.md.",
     "title": "Home Services",
-    "version": "0.4.10"
+    "version": "0.5.10"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -731,6 +822,54 @@
         ]
       }
     },
+    "/api/v1/backups/allocation": {
+      "get": {
+        "description": "The Backups allocation a snapshot writer keeps its repository within (1.7).",
+        "operationId": "backup_allocation_api_v1_backups_allocation_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backup Allocation",
+        "tags": [
+          "backups"
+        ]
+      }
+    },
     "/api/v1/backups/protection": {
       "get": {
         "description": "Each snapshot series in the repository with the age of its newest\nsnapshot. This is what is actually protected, regardless of reports.",
@@ -774,6 +913,135 @@
           }
         },
         "summary": "Protection",
+        "tags": [
+          "backups"
+        ]
+      }
+    },
+    "/api/v1/backups/removal-requests": {
+      "get": {
+        "operationId": "removal_requests_api_v1_backups_removal_requests_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "repository",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Repository"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Removal Requests",
+        "tags": [
+          "backups"
+        ]
+      }
+    },
+    "/api/v1/backups/removal-requests/{request_id}/result": {
+      "post": {
+        "operationId": "removal_result_api_v1_backups_removal_requests__request_id__result_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemovalResult"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Removal Result",
         "tags": [
           "backups"
         ]
@@ -1081,6 +1349,137 @@
           }
         },
         "summary": "Run Heartbeat",
+        "tags": [
+          "backups"
+        ]
+      }
+    },
+    "/api/v1/backups/series": {
+      "get": {
+        "description": "Every backup series with its age, size, writer and whether it may be removed (1.7).",
+        "operationId": "backup_series_api_v1_backups_series_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backup Series",
+        "tags": [
+          "backups"
+        ]
+      }
+    },
+    "/api/v1/backups/series/{series_id}/removal": {
+      "post": {
+        "description": "Owner-approved removal of a retired or empty series, performed by the repository's writer (1.7).",
+        "operationId": "remove_series_api_v1_backups_series__series_id__removal_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "series_id",
+            "required": true,
+            "schema": {
+              "title": "Series Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeriesRemovalCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Series",
         "tags": [
           "backups"
         ]
@@ -3875,6 +4274,108 @@
         ]
       }
     },
+    "/api/v1/storage/allocations": {
+      "get": {
+        "operationId": "get_allocations_api_v1_storage_allocations_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Allocations",
+        "tags": [
+          "storage"
+        ]
+      },
+      "put": {
+        "operationId": "put_allocations_api_v1_storage_allocations_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AllocationUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Allocations",
+        "tags": [
+          "storage"
+        ]
+      }
+    },
     "/api/v1/storage/capacity": {
       "get": {
         "operationId": "capacity_api_v1_storage_capacity_get",
@@ -4386,6 +4887,54 @@
           }
         },
         "summary": "Restore Trash",
+        "tags": [
+          "storage"
+        ]
+      }
+    },
+    "/api/v1/storage/usage": {
+      "get": {
+        "description": "Space by area and owner, with the Files and Backups allocations (1.7). Area sizes are measured periodically.",
+        "operationId": "storage_usage_api_v1_storage_usage_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Storage Usage",
         "tags": [
           "storage"
         ]

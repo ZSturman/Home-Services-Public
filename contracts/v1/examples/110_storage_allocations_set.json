@@ -1,0 +1,38 @@
+{
+  "name": "storage_allocations_set",
+  "request": {
+    "body": {
+      "backups_limit_bytes": 2000000000000,
+      "files_limit_bytes": 222
+    },
+    "headers": {
+      "Authorization": "Bearer hst_tok_000000000000000b.fixture-secret-0015",
+      "Home-Services-Contract": "1"
+    },
+    "method": "PUT",
+    "path": "/api/v1/storage/allocations"
+  },
+  "response": {
+    "body": {
+      "allocatable_bytes": 4000000000000,
+      "backups": {
+        "keep_latest_per_source": 1,
+        "limit_bytes": 2000000000000,
+        "policy": "delete_oldest",
+        "used_bytes": 5861
+      },
+      "files": {
+        "limit_bytes": 222,
+        "policy": "reject_when_full",
+        "used_bytes": 122
+      },
+      "updated_at": "2026-10-20T08:21:31Z"
+    },
+    "body_kind": "json",
+    "headers": {
+      "content-type": "application/json",
+      "home-services-contract": "1.9"
+    },
+    "status": 200
+  }
+}

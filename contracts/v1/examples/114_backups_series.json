@@ -1,0 +1,49 @@
+{
+  "name": "backups_series",
+  "request": {
+    "headers": {
+      "Authorization": "Bearer hst_tok_000000000000000c.fixture-secret-0016",
+      "Home-Services-Contract": "1"
+    },
+    "method": "GET",
+    "path": "/api/v1/backups/series"
+  },
+  "response": {
+    "body": {
+      "series": [
+        {
+          "hostname": "fixture-mac",
+          "id": "ser_04e21903d23eb03e",
+          "newest_at": "2026-12-30T17:20:05.501582-08:00",
+          "newest_contents": {
+            "bytes": 46,
+            "files": 2
+          },
+          "oldest_at": "2026-12-30T17:20:05.501582-08:00",
+          "paths": [
+            "/srv/fixture/backup-source"
+          ],
+          "pending_removal": null,
+          "removal": {
+            "reason": "a registered backup still writes this series",
+            "state": "unavailable",
+            "writer": "home-services"
+          },
+          "repository": "primary",
+          "retired": null,
+          "snapshot_count": 1,
+          "source_id": "src_0000000000000001",
+          "tags": [
+            "mac-workspace"
+          ]
+        }
+      ]
+    },
+    "body_kind": "json",
+    "headers": {
+      "content-type": "application/json",
+      "home-services-contract": "1.9"
+    },
+    "status": 200
+  }
+}

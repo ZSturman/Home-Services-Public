@@ -21,7 +21,9 @@ TERMINAL = ("succeeded", "failed", "cancelled", "interrupted")
 # kind -> (queue, client-creatable)
 KINDS = {
     "storage.cleanup": ("storage", True),
+    "storage.usage": ("storage", False),  # scheduled by the storage worker
     "backup.restore": ("backup", False),  # created via POST /backups/restores
+    "backup.remove_series": ("backup", False),  # created via POST /backups/series/{id}/removal
 }
 
 

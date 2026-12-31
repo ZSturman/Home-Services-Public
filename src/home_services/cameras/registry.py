@@ -16,6 +16,7 @@ from ..db import Database
 from ..errors import CapabilityUnavailable, NotFound, ServiceError
 from ..runtime import Clock, iso
 from ..volumes import VolumeGuard
+from . import image
 
 CAMERA_CAPABILITIES = ("live_view", "snapshot", "recording", "motion_events", "history", "playback", "export", "deletion",
                        "notifications", "arming")
@@ -44,7 +45,10 @@ class CameraRegistry:
         return self.config.cameras.engine == "hls-recorder"
 
     def status(self, camera_id: str) -> dict:
-        """state: recording | stale | offline | recorder_unavailable | storage_unavailable | not_managed"""
+        """state: recording | image_unavailable | stale | offline | recorder_unavailable | storage_unavailable | not_managed
+
+        `recording` is true whenever video is being stored. `image_unavailable`
+        means it is stored but shows nothing usable (see `image`)."""
         dev = self.device(camera_id)
         now = self.clock.now()
         if not self.engine_active:
@@ -65,7 +69,16 @@ class CameraRegistry:
             return {**base, "state": "offline", "reason": "the camera's live stream is not available", "recording": False}
         if feed_age > FEED_STALE_SECONDS or row["state"] == "stale":
             return {**base, "state": "stale", "reason": f"no new video for {max(feed_age, 0):.0f} s", "recording": False}
-        return {**base, "state": "recording", "reason": None, "recording": True}
+        picture = self.image(camera_id, now)
+        if picture["state"] in image.PROBLEMS:
+            return {**base, "state": "image_unavailable", "reason": picture["message"], "recording": True, "image": picture}
+        return {**base, "state": "recording", "reason": None, "recording": True, "image": picture}
+
+    def image(self, camera_id: str, now: float) -> dict:
+        h = image.load(self.db, camera_id)
+        state = image.evaluate(h, now, self.config.cameras.image_dark_alert_hours)
+        return {"state": state, "usable": {"ok": True, "unknown": None}.get(state, False), "message": image.MESSAGES[state],
+                "since": iso(h.since) if state != "unknown" else None, "last_usable_at": iso(h.last_usable_at), "checked_at": iso(h.checked_at)}
 
     def capabilities(self, camera_id: str | None = None) -> dict:
         if not self.engine_active or camera_id is None:
@@ -80,8 +93,8 @@ class CameraRegistry:
         def cap(ok: bool, reason: str = "", message: str = "", **extra) -> dict:
             return {"state": "available", **extra} if ok else {"state": "unavailable", "reason": reason, "message": message, **extra}
 
-        live_ok = st["state"] in ("recording",) or st.get("live_available", False)
-        rec_ok = st["state"] == "recording"
+        live_ok = st["recording"] or st.get("live_available", False)
+        rec_ok = st["recording"]
         history_ok = storage is None
         notify_ok = self.config.notifications.enabled
         return {

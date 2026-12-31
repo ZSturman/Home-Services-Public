@@ -8,8 +8,6 @@ public struct PairingProvider: Equatable, Sendable {
     public let id: String
     public let tokenPrefix: String
     public static let homeServices = Self(id: "home-services", tokenPrefix: "hst_")
-    public static let casinoExitRunner = Self(id: "casino-exit-runner", tokenPrefix: "cet_")
-    public static let opportunityReview = Self(id: "opportunity-review", tokenPrefix: "odt_")
     public init(id: String, tokenPrefix: String) { self.id = id; self.tokenPrefix = tokenPrefix }
 }
 

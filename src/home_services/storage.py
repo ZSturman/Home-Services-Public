@@ -15,6 +15,7 @@ from .config import Config
 from .db import Database
 from .errors import Conflict, InsufficientSpace, NotFound, PathNotAllowed
 from .runtime import Clock, IdFactory, iso
+from .usage import area_for
 from .volumes import VolumeGuard, contained
 
 ACTIVE_UPLOAD_STATES = ("open", "verifying")
@@ -46,6 +47,8 @@ def _tree_size(path: Path) -> int:
 class Storage:
     def __init__(self, config: Config, db: Database, guard: VolumeGuard, clock: Clock, ids: IdFactory):
         self.config, self.db, self.guard, self.clock, self.ids = config, db, guard, clock, ids
+        # Set by build_services; adjusts allocation usage between measurements.
+        self.usage = None
 
     # --- roots ------------------------------------------------------------
 
@@ -183,6 +186,8 @@ class Storage:
                                details={"path": self._rel(root, dest)})
             dest = keep_both_name(dest.parent, dest.name)
         self.guard.recheck("files", root)
+        moved_area = (area_for(self._rel(root, src)), area_for(self._rel(root, dest)))
+        moved_bytes = _tree_size(src) if self.usage is not None and moved_area[0] != moved_area[1] else 0
         if same_entry and src.name != dest.name:
             # Case-only rename on a case-insensitive volume: Linux treats both
             # names as one dentry and renames nothing, so go through a temporary name.
@@ -191,6 +196,9 @@ class Storage:
             os.rename(hop, dest)
         else:
             os.rename(src, dest)
+        if moved_bytes:
+            self.usage.add(moved_area[0], -moved_bytes)
+            self.usage.add(moved_area[1], moved_bytes)
         return {"from": self._rel(root, src), **self._entry(root, dest, dest.stat())}
 
     # --- managed Trash ----------------------------------------------------
@@ -213,6 +221,8 @@ class Storage:
             "INSERT INTO trash (id, root, original_path, trash_name, is_dir, size, deleted_at, deleted_by) VALUES (?,?,?,?,?,?,?,?)",
             (trash_id, "files", self._rel(root, target), trash_id, int(is_dir), size, now, principal_id),
         )
+        if self.usage is not None:
+            self.usage.add(area_for(self._rel(root, target)), -size)
         return self.trash_item(trash_id)
 
     def trash_item(self, trash_id: str) -> dict:
@@ -240,6 +250,8 @@ class Storage:
         self.guard.recheck("files", root)
         os.rename(source, dest)
         self.db.execute("DELETE FROM trash WHERE id=?", (trash_id,))
+        if self.usage is not None:
+            self.usage.add(area_for(self._rel(root, dest)), int(item["size"] or 0))
         return {"restored_path": self._rel(root, dest), "renamed": dest != original}
 
     def purge_expired_trash(self) -> int:

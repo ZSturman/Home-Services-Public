@@ -165,13 +165,6 @@ public struct PiConnectionView: View {
 
     private func permissionName(_ scope: String) -> String {
         switch scope {
-        case "runner:read": "Read runner state, research and resumes"
-        case "runner:control": "Prepare and supervise application runs"
-        case "runner:submit": "Confirm submission after reviewing the application"
-        case "review:read": "Read opportunities and backend status"
-        case "review:write": "Edit and review opportunities"
-        case "outbox:schedule": "Approve and schedule reviewed emails"
-        case "discovery:refresh": "Refresh discovery sources"
         case "status:read": "Service status"
         case "storage:read": "Browse and download files"
         case "storage:write": "Organize files and use Trash"
@@ -187,9 +180,6 @@ public struct PiConnectionView: View {
         case "articles:read": "Read article review copies"
         case "articles:review": "Queue article edits and review decisions"
         case "articles:sync": "Synchronize articles from the Mac"
-        case "opportunities:read": "Read opportunity review copies"
-        case "opportunities:review": "Queue opportunity review changes"
-        case "opportunities:sync": "Synchronize opportunities from the Mac"
         case "chewsense:deposit": "Deposit encrypted recordings"
         case "chewsense:collect": "Collect encrypted recordings on the Mac"
         case "legacy:storage-contract": "Read Home Platform storage status"

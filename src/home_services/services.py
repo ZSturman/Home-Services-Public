@@ -8,6 +8,7 @@ from .auth import MediaSessions, TokenStore
 from .backups.coordination import BackupCoordinator
 from .backups.restic import Restic
 from .backups.recovery import RecoveryCatalog
+from .backups.removal import SeriesRemoval
 from .cameras.legacy_media import LegacyMedia
 from .cameras.registry import CameraRegistry
 from .cameras.store import CameraStore
@@ -19,6 +20,7 @@ from .notifications import Outbox
 from .runtime import Clock, IdFactory
 from .storage import Storage
 from .transfers import Transfers
+from .usage import UsageTracker
 from .volumes import MountProbe, VolumeGuard
 
 
@@ -41,6 +43,8 @@ class Services:
     camera_store: CameraStore
     legacy_media: LegacyMedia
     outbox: Outbox
+    usage: UsageTracker | None = None
+    removal: SeriesRemoval | None = None
 
     @property
     def server_id(self) -> str:
@@ -83,6 +87,8 @@ class Services:
             states = {d.id: self.cameras.status(d.id)["state"] for d in self.config.cameras.devices}
             ready = all(v == "recording" for v in states.values())
             modules["cameras"] = {"state": "ready" if ready else "degraded", "engine": self.config.cameras.engine, "cameras": states}
+            if not ready:
+                modules["cameras"]["reason"] = ", ".join(f"{k}: {v.replace('_', ' ')}" for k, v in states.items() if v != "recording")
         else:
             modules["cameras"] = {"state": "disabled", "reason": "engine_not_configured"}
         modules["notifications"] = {"state": "configured" if self.config.notifications.enabled else "disabled", **self.outbox.summary()}
@@ -135,6 +141,8 @@ class Services:
                 "managed_trash": cap(files and staging, storage_reason, retention_days=lim.trash_retention_days),
                 "permanent_delete": cap(False, "not offered; managed Trash purges after the retention window"),
                 "capacity": cap(files, storage_reason),
+                "usage": cap(files, storage_reason, measured_every_seconds=6 * 3600),
+                "allocations": cap(files, storage_reason, areas=["files", "backups"], scope="storage:allocate"),
                 "volume_identity_checks": cap(True, uuid_verified=True),
             },
             "transfers": {
@@ -148,6 +156,8 @@ class Services:
                 "archived_file_download": cap(repo, backup_reason),
                 "restore_jobs": cap(repo and files, backup_reason if not repo else storage_reason, destination="fresh directory under files/" + self.config.backup.restores_dir),
                 "source_registration": cap(primary_repo, backup_reason, companion_repository=self.config.backup.companion_repository or None),
+                "series_removal": cap(repo, backup_reason, eligible=["retired", "empty"], scope="backups:manage",
+                                      writers={"primary": "home-services", "companion": "files-backups-companion"}),
                 "retention_prune": cap(False, "not owned by Home Services during migration"),
                 "integrity_check": cap(False, "not owned by Home Services during migration"),
                 "repository_initialization": cap(False, "never performed by Home Services"),
@@ -181,12 +191,17 @@ def build_services(config: Config, *, clock: Clock | None = None, ids: IdFactory
                            code="unsafe_state_store")
     db = Database(config.data_dir / "home-services.sqlite3")
     storage = Storage(config, db, guard, clock, ids)
+    usage = UsageTracker(config, db, guard, clock)
+    storage.usage = usage
     restic = Restic(config, guard)
     recovery = RecoveryCatalog(restic)
+    jobs = JobStore(db, clock, ids)
+    backups = BackupCoordinator(config, db, restic, clock, ids, recovery=recovery)
     return Services(
         config=config, db=db, clock=clock, ids=ids, guard=guard,
         tokens=TokenStore(db, clock, ids), media=MediaSessions(db, clock, ids, config.media_session_seconds),
-        jobs=JobStore(db, clock, ids), storage=storage, transfers=Transfers(config, db, storage, clock, ids),
-        restic=restic, recovery=recovery, backups=BackupCoordinator(config, db, restic, clock, ids, recovery=recovery),
+        jobs=jobs, storage=storage, transfers=Transfers(config, db, storage, clock, ids),
+        restic=restic, recovery=recovery, backups=backups,
         cameras=CameraRegistry(config, db, guard, clock), camera_store=CameraStore(config, db, guard, clock, ids), legacy_media=LegacyMedia(guard), outbox=Outbox(config, db, clock, ids),
+        usage=usage, removal=SeriesRemoval(backups, jobs, db, clock, ids),
     )

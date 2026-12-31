@@ -29,7 +29,7 @@
       },
       "repository": {
         "lease_seconds": 900,
-        "locator": "sftp:backup@host.example.net:/mnt/workspace-backup/restic-repo"
+        "locator": "sftp:backup@home.example.ts.net:/mnt/workspace-backup/restic-repo"
       },
       "snapshot_id": null,
       "source_id": "src_0000000000000001",
@@ -40,7 +40,7 @@
     "body_kind": "json",
     "headers": {
       "content-type": "application/json",
-      "home-services-contract": "1.6"
+      "home-services-contract": "1.9"
     },
     "status": 201
   }
